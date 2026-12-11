@@ -360,6 +360,17 @@ unit:
         not written.
 
     - names:
+      - compactFieldsEmptyLineAfter
+      description: the compactFields output names written only from fields an empty line follows
+      type: list
+      required: false
+      doc: |
+        Each name is an output name of `compactFields`. Its value is written only
+        from fields that an empty line follows later in the event's text, for a
+        destination whose extraction pattern ends at an empty line, as the Windows
+        add-on's `process_id` in classic text does.
+
+    - names:
       - compactFieldsUnsafeChars
       description: a regular expression for the characters a compactFields value must not hold
       type: string

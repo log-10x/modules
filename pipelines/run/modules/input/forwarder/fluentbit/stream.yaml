@@ -62,6 +62,9 @@ input:
       # Pass path if it exists, which will set it instead of the port
       - '$=yield TenXEnv.get("fluentbitInputPath", "") ? "path" : ""'
       - $=yield TenXEnv.get("fluentbitInputPath", "")
+      # The most connections open at once (0: no limit)
+      - maxConnections
+      - $=yield TenXEnv.get("fluentbitInputMaxConnections", "512")
 
     # The bytes this input reads in each forwarderInputBytesInterval before it
     # stops reading and the forwarder buffers (forwarderInputBytesLimit, 2 MB a
@@ -91,3 +94,7 @@ outputForward:
     encodeType: $?fluentbitOutputEncodeType=delimited
 
     writeTemplates: $?outputWriteTemplates=false
+
+    # The most bytes of events held while the forwarder does not take them
+    # (forwarderOutputMaxBufferSize; unset: 536870912)
+    maxBufferSize: '$=yield TenXEnv.get("forwarderOutputMaxBufferSize") ? parseBytes(parseInt(TenXEnv.get("forwarderOutputMaxBufferSize"), TenXEnv.get("forwarderOutputMaxBufferSize"))) : 536870912'

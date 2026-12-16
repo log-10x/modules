@@ -137,7 +137,7 @@ index = tenx_dml
 sourcetype = tenx_dml_raw_json
 ```
 
-`tenx_encoded` is the sourcetype the app expands. `_meta` adds the indexed field `tenx_sourcetype`, holding the sourcetype the events have when sent raw (for example `XmlWinEventLog` or `aws:cloudtrail`); the app's `txf` macro reads it to apply that sourcetype's field extractions. The template records go to the `tenx_dml` index, from which the app fills its KV Store.
+`tenx_encoded` is the sourcetype the app expands. `_meta` adds the indexed field `tenx_sourcetype`, holding the sourcetype the events have when sent raw (for example `XmlWinEventLog` or `aws:cloudtrail`); the app's `tx` macro reads it to apply that sourcetype's field extractions. The template records go to the `tenx_dml` index, from which the app fills its KV Store.
 
 Create both indexes, `tenx_dml` and the compact index, where the events are indexed before the forwarder sends.
 
@@ -276,7 +276,7 @@ docker run -d --name tenx-fluentbit-back \
 docker run -d --name tenx-receiver-win --network container:tenx-fluentbit-back log10x/edge-10x:1.1.183 \
   @run/input/forwarder/fluentbit @apps/receiver receiverOptimize true varMaxRecurIndexes 0 timestampZone UTC \
   timestampMaxPerObject 1 groupJoinLines false fluentbitInputPort 24224 fluentbitOutputHost 127.0.0.1 \
-  fluentbitOutputPort 24225 fluentbitInputMessageField event
+  fluentbitOutputPort 24225 fluentbitInputMessageField event @run/fields/windows-security-xml.yaml
 docker run -d --name tenx-fluentbit --network container:tenx-fluentbit-back \
   -v /opt/tenx/fluent-bit:/fluent-bit/etc:ro -v /opt/tenx/fluent-bit-state:/opt/tenx/fluent-bit-state \
   -v /opt/tenx/rfs:/opt/tenx/rfs:ro fluent/fluent-bit:5.1.5
@@ -284,13 +284,11 @@ docker run -d --name tenx-fluentbit --network container:tenx-fluentbit-back \
 
 The Receiver and the Fluent Bit that reads the files run in the network of the one that writes the second folder, so restart both after each restart of it.
 
-Data models, `tstats` and detections read fields that Splunk stores at index time. For them, add the field profile of the source and three options to the Receiver's arguments:
+The last argument, `@run/fields/windows-security-xml.yaml`, is the field profile of the source. With it, the Receiver writes each event's fields into its compact text as `key|value` pairs, the labelled form, and the add-on's searches, event types and data models read the fields the profile writes from the event as indexed. The labelled [field profiles](https://doc.log10x.com/run/transform/fields/) are `windows-security-xml.yaml`, `windows-security-classic.yaml` for Windows Security events in classic text (sourcetype `WinEventLog`), `sysmon.yaml` for Sysmon, `fortigate.yaml` for FortiGate and `kubernetes-json.yaml` for Kubernetes JSON logs. Each Receiver takes the profile of its own source.
 
-```sh
-@run/fields/windows-security-xml.yaml compactFieldsForm text compactFieldsKey meta compactFieldsSeparator ::
-```
+`windows-security-classic.yaml` writes each line of the message under its section and key, such as `Subject.Account_Name` for the account name under `Subject:`. The Log10x App's search-time rules give the event the fields Splunk and the Windows add-on give its raw text. An event with a value that runs over several lines, such as a list of privileges, is sent whole.
 
-The [field profiles](https://doc.log10x.com/run/transform/fields/) include `windows-security-classic.yaml` for classic Windows text and `fortigate.yaml` for FortiGate. Each Receiver takes the profile of its own source.
+`timestampZone UTC` reads a timestamp with no zone in its text as UTC. For a source that writes local time, such as a FortiGate set to its local zone, give the zone of the source instead, for example `timestampZone America/New_York`: the Receiver writes the zone into the source's template records, and `tx` rebuilds the timestamp text in that zone. The zone applies to every source of the Receiver, so sources in different zones go to a Receiver each, routed as in step 6.
 
 **4. Read the second folder on the heavy forwarder.** Install the Log10x App's `_indexers` package on the heavy forwarder (see [What to Install on Each Tier](https://github.com/log-10x/splunk-app/blob/main/tenx-for-splunk/README.md#what-to-install-on-each-tier)). In the app of step 2, monitor each Receiver's folder with the compact sourcetype of its events, and the template records:
 
@@ -308,7 +306,7 @@ crcSalt = <SOURCE>
 
 Restart the heavy forwarder. On every file under `/opt/tenx/compact/events/`, the app's rule `tenx-record-unwrap` gives each event the time, host, source and index its line holds, sets `tenx_sourcetype` to its original sourcetype, and makes the compact text the event. The `index` above applies only to a line that names none.
 
-For data models, add this line to `local/props.conf` of the Log10x App on the heavy forwarder. Each compact event is then indexed under its original sourcetype, with the fields its Receiver's profile attached:
+For data models, add this line to `local/props.conf` of the Log10x App on the heavy forwarder. Each compact event is then indexed under its original sourcetype, with the fields its Receiver's profile writes:
 
 ```ini title="props.conf"
 [tenx_encoded]
@@ -330,6 +328,57 @@ index=_internal sourcetype=splunkd component=IndexerService "unconfigured/disabl
 **6. Choose the sourcetypes.** Each sourcetype takes, on the heavy forwarder, a stanza in `props.conf` that names the route and a monitor of its folder in `/opt/tenx/compact/events`; and on its host a `tail` input on its folder, a `forward` output to a Receiver of its own on a port of its own, and a `file` output for its tag. A Windows Universal Forwarder's event log input gives the sourcetype `XmlWinEventLog:Security`, which the Windows add-on renames to `XmlWinEventLog` on the heavy forwarder; give `[XmlWinEventLog:Security]` the same `TRANSFORMS-zzz_tenx` line. Classic text events take it on `[WinEventLog:Security]`.
 
 The route goes on the sourcetype the heavy forwarder receives, because Splunk picks the `props.conf` stanza before an add-on renames the sourcetype. The FortiGate add-on renames `fgt_log` to `fortigate_traffic` and its siblings, so the line goes on `[fgt_log]`. The file destination writes the renamed sourcetype, so the `tail` input reads `sourcetype=fortigate_traffic`.
+
+**Several sources of one sourcetype.** Windows Security and Sysmon events both have the sourcetype `XmlWinEventLog`, so the file destination writes them to one folder, and each takes the profile of its own source. In the first `fluent-bit.conf`, a `rewrite_tag` filter gives each source a tag of its own by the `source` of its line, and each tag goes to a Receiver of its own. These outputs replace the `forward` output of step 3:
+
+```ini title="fluent-bit.conf"
+[FILTER]
+    Name                    rewrite_tag
+    Match                   rfs.win.*
+    Rule                    $source ^XmlWinEventLog:Security$ win.security false
+    Rule                    $source ^XmlWinEventLog:Microsoft-Windows-Sysmon/Operational$ win.sysmon false
+    Emitter_Name            route_by_source
+    Emitter_Storage.type    filesystem
+    Emitter_Mem_Buf_Limit   0
+
+[OUTPUT]
+    Name         forward
+    Match        win.security
+    Host         127.0.0.1
+    Port         24224
+    Retry_Limit  False
+
+[OUTPUT]
+    Name         forward
+    Match        win.sysmon
+    Host         127.0.0.1
+    Port         24234
+    Retry_Limit  False
+
+[OUTPUT]
+    Name         forward
+    Match        rfs.win.*
+    Host         127.0.0.1
+    Port         24225
+    Tag          raw.win
+    Retry_Limit  False
+```
+
+The last field of each rule, `false`, removes the event from its first tag, so a Security or Sysmon event goes only to its Receiver. An event of any other source, for example `XmlWinEventLog:System`, keeps its first tag and goes straight to the Fluent Bit that writes the second folder, which writes it as it came.
+
+Start the second Receiver as in step 3, named `tenx-receiver-sysmon`, with `fluentbitInputPort 24234` and `@run/fields/sysmon.yaml` as its last argument. In the second Fluent Bit, replace the `file` output of the events with one that takes all three tags:
+
+```ini title="fluent-bit.conf"
+[OUTPUT]
+    Name         file
+    Match_Regex  ^tenx\.(win\.(security|sysmon)|raw\.win)$
+    Path         /opt/tenx/compact/events/win
+    Format       out_file
+    Mkdir        On
+    Retry_Limit  False
+```
+
+`Format out_file` writes each record on one line after its tag and time, and the app's rule `tenx-relay-line` reads that line before `tenx-record-unwrap` does. An event that went straight to the second Fluent Bit is indexed with its raw text, and `tx` returns it with the compact events.
 
 **7. Check that it works.** Send a sample of the source a second time into a baseline index that the route does not take, for example a copy of a file in a second monitor stanza with `crcSalt = <SOURCE>`. Once the templates are in the KV store and the next knowledge bundle has taken them to the indexers, about a minute later, count both arms on the search head. Then compare the text and time of every event:
 

@@ -52,7 +52,7 @@ A value ends at its line. To read `Message` as the whole message, add `fieldLine
 
 ### :material-tag-multiple: Fields on compact events
 
-`compactFields` lists fields that `encode()` writes beside each compact event, in its record, so that a destination can index them without expanding the event:
+`compactFields` lists fields that `encode()` writes with each compact event, so that a destination can index them without expanding the event. `compactFieldsForm` sets where they go: in the event's record as a JSON object (`object`, the default) or as one string (`text`), or in the compact text itself (`labelled`):
 
 ``` yaml
 fieldReaders: [xml]
@@ -74,7 +74,7 @@ A profile sets `fieldReaders` and `compactFields` for one source. A security sou
 - `stream-dns.yaml`, `stream-tcp.yaml` and `stream-ip.yaml`: Splunk Stream DNS, TCP and IP events.
 - `fortigate.yaml`: FortiGate key=value logs.
 
-`kubernetes-json.yaml` is for Kubernetes container logs that reach Splunk as whole JSON records, as Fluent Bit's kubernetes filter writes them. It lists the stream, namespace, pod, container, node and `app.kubernetes.io/name` label under the names Splunk's JSON extraction gives them. A search that filters or groups by these fields needs no expansion.
+`kubernetes-json.yaml` is for Kubernetes container logs that reach Splunk as whole JSON records, as Fluent Bit's kubernetes filter writes them. It lists the stream, the namespace, pod, container and node, the container image and ids, the pod id and address, and the common workload labels such as `app.kubernetes.io/name`, under the names Splunk's JSON extraction gives them. A search that filters or groups by these fields needs no expansion.
 
 The profiles are in the config folder [run/fields](https://github.com/log-10x/config/tree/main/pipelines/run/fields). Select one by its path on the launch line:
 

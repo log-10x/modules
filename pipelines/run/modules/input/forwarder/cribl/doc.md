@@ -47,12 +47,12 @@ Put each Function that changes or removes events, such as Mask, Drop, Sampling, 
 
     === "Kubernetes"
 
-        Add the `log10x/edge-10x` image as a second container of each Worker or Edge pod, through the `extraContainers` value of the `cribl/logstream-workergroup` or `cribl/edge` Helm chart. Edge connects to its Leader through the chart's `cribl.leader` value.
+        Add the `log10x/edge-10x` image as a second container of each Worker or Edge pod, through the `extraContainers` value of the `cribl/logstream-workergroup` or `cribl/edge` Helm chart. Edge connects to its Leader through the chart's `cribl.leader` value. Containers of one pod share its network, so the Destination of step 2 reaches Log10x on `127.0.0.1:4317`.
 
         ```yaml
         extraContainers:
           - name: log10x
-            image: log10x/edge-10x:1.1.183
+            image: log10x/edge-10x
             args: ["@run/input/forwarder/otel-collector", "@apps/receiver", "receiverOptimize", "true", "varMaxRecurIndexes", "0", "timestampZone", "UTC", "timestampMaxPerObject", "1", "groupJoinLines", "false", "@run/fields/<field profile>.yaml"]
             resources:
               requests: {cpu: 500m, memory: 512Mi}
@@ -69,7 +69,7 @@ Put each Function that changes or removes events, such as Mask, Drop, Sampling, 
         tenx @run/input/forwarder/otel-collector @apps/receiver receiverOptimize true varMaxRecurIndexes 0 timestampZone UTC timestampMaxPerObject 1 groupJoinLines false @run/fields/<field profile>.yaml
         ```
 
-    The last argument names the source's field profile, the list of fields its Splunk add-on reads. Pass it when the source has one.
+    The last argument names the source's field profile, the list of fields its Splunk add-on reads. Pass it when the source has one, and leave it out otherwise.
 
     Cribl's Event Breakers already split the stream into whole events. `groupJoinLines false` turns off the Log10x step that joins lines into events.
 

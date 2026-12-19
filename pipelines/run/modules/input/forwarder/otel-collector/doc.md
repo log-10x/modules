@@ -213,23 +213,23 @@ For Splunk integration see the [Log10x App](https://doc.log10x.com/apps/receiver
 
 ## Cribl Stream and Cribl Edge
 
-These steps send compact events from Cribl Stream or Cribl Edge to Splunk. Log10x turns each event into a compact event, which holds the event's values and the id of its template, and sends each new template once as a template record. The [Log10x App](https://doc.log10x.com/apps/receiver/compact/splunk/) expands compact events back to their original text at search time.
+This setup sends compact events from Cribl Stream or Cribl Edge to Splunk. Log10x turns each event into a compact event, which holds the event's values and the id of its template, and sends each new template once as a template record. The [Log10x App](https://doc.log10x.com/apps/receiver/compact/splunk/) expands compact events back to their original text at search time.
 
-Log10x runs beside each Worker Node or Edge Node. Cribl's OpenTelemetry Destination hands it each event on port 4317, and Log10x returns the result to Cribl's OpenTelemetry Source on port 24225. Cribl then forwards the compact events and the template records to Splunk through its Splunk HEC Destination.
+Log10x runs beside each Worker Node or Edge Node. Cribl's OpenTelemetry Destination sends each event to Log10x on port 4317, and Log10x sends the result back to Cribl's OpenTelemetry Source on port 24225. Cribl then sends the compact events and the template records to Splunk through its Splunk HEC Destination.
 
-The Routes in step 5 are final and sit above your other Routes, so the Pipelines of your other Routes no longer see the sources sent to Log10x. Put each Function that changes or removes events, such as Mask, Drop, Sampling, Serialize or a Parser that rewrites `_raw`, at the top of the `to_tenx` Pipeline, above its Code Function, or in the pre-processing Pipeline of the Source. Log10x then compacts the text Splunk would have indexed. Functions that only add fields, such as Lookup or a Parser that extracts fields, can go in the same places, and their fields reach Splunk as indexed fields.
+The Routes in step 5 are final and sit above your other Routes, so the Pipelines of your other Routes no longer see the sources sent to Log10x. Put each Function that changes or removes events, such as Mask, Drop, Sampling, Serialize or a Parser that rewrites `_raw`, at the top of the `to_tenx` Pipeline (above its Code Function) or in the Source's pre-processing Pipeline. Log10x then compacts the text Splunk would have indexed. Functions that only add fields, such as Lookup or a Parser that extracts fields, can go in the same places, and their fields reach Splunk as indexed fields.
 
-**1. Run Log10x** beside each Worker Node or Edge Node, on the same host ([install on Linux](https://doc.log10x.com/install/linux/)) or in the same Kubernetes pod. If the source has a field profile (the list of fields its Splunk add-on reads), pass it as the last argument:
+**1. Run Log10x** beside each Worker Node or Edge Node, on the same host ([install on Linux](https://doc.log10x.com/install/linux/)) or in the same Kubernetes pod, with the options the Log10x App needs. If the source has a field profile (the list of fields its Splunk add-on reads), pass it as the last argument:
 
 ```bash
 tenx @run/input/forwarder/otel-collector @apps/receiver receiverOptimize true varMaxRecurIndexes 0 timestampZone UTC timestampMaxPerObject 1 groupJoinLines false @run/fields/<field profile>.yaml
 ```
 
-Cribl's Event Breakers already split the stream into whole events, so `groupJoinLines false` turns off the Log10x step that joins lines into events. The other options are the ones the Log10x App needs.
+Cribl's Event Breakers already split the stream into whole events, so `groupJoinLines false` turns off the Log10x step that joins lines into events.
 
 On Kubernetes, add the `log10x/edge-10x` image with these arguments as a second container of each Worker or Edge pod, through the `extraContainers` value of the `cribl/logstream-workergroup` or `cribl/edge` Helm chart. The [install tools](https://doc.log10x.com/apps/mcp/tools/install/) of the Log10x MCP server write these values and the files below for a Worker Group or Fleet they find in the cluster.
 
-**2. Add a Source and a Destination for Log10x** to the Worker Group or Fleet, under **Data > Sources** and **Data > Destinations** or in its `inputs.yml` and `outputs.yml`. With `extractLogs: true`, the Source turns each log record that comes back into its own Cribl event. With `preserveNativeAnyValue: true`, the Destination passes the event text to Log10x as plain text. With `onBackpressure: block`, the Destination holds events back while Log10x is busy or stopped, and Cribl applies backpressure to the Sources.
+**2. Add a Source and a Destination for Log10x** to the Worker Group or Fleet, under **Data > Sources** and **Data > Destinations** or in its `inputs.yml` and `outputs.yml`. The Source sets `extractLogs: true`, so each log record that comes back becomes its own Cribl event. The Destination sets `preserveNativeAnyValue: true` to pass the event text to Log10x as plain text, and `onBackpressure: block` to hold events back while Log10x is busy or stopped. Cribl then applies backpressure to the Sources, which holds back every event from them, including events on other Routes.
 
 ```yaml title="inputs.yml"
 inputs:
@@ -258,7 +258,7 @@ outputs:
       disabled: true
 ```
 
-**3. Add the Pipeline that sends events to Log10x.** Its Code Function turns each event into an OTLP log record. The host, source, sourcetype and index become resource attributes, the other fields become log-record attributes, and the text becomes the body. The OTLP Logs Function then formats the record for the Destination. This Function also sets `preserveNativeAnyValue: true`.
+**3. Add the Pipeline that sends events to Log10x.** Its Code Function turns each event into an OTLP log record, with the Splunk metadata as resource attributes and the text as the body. The OTLP Logs Function formats the record for the Destination and needs `preserveNativeAnyValue: true` as well.
 
 ```yaml title="pipelines/to_tenx/conf.yml"
 functions:
@@ -289,7 +289,7 @@ functions:
       preserveNativeAnyValue: true
 ```
 
-**4. Add the Pipeline for the way back.** This Pipeline sends each template record to the `tenx_dml` index with the sourcetype `tenx_dml_raw_json`. Each compact event goes to the compact index (`<compact index>` in the code) with the sourcetype `tenx_encoded` and the host and source of the original event. The event also carries two indexed fields for the Log10x App. `tenx_sourcetype` holds the original sourcetype, whose field extractions the app applies. `tenx_time=sender` makes the app keep the time Cribl gave the event, over a timestamp in the event's text.
+**4. Add the Pipeline for the way back.** This Pipeline sends each template record to the `tenx_dml` index with the sourcetype `tenx_dml_raw_json`. Each compact event goes to the compact index (`<compact index>` in the code), whatever its original index, with the sourcetype `tenx_encoded` and the host and source of the original event. Two of its indexed fields are for the Log10x App. `tenx_sourcetype` holds the original sourcetype, whose field extractions the app applies. `tenx_time=sender` makes the app use the time Cribl gave the event instead of a timestamp in the event's text.
 
 ```yaml title="pipelines/from_tenx/conf.yml"
 functions:
@@ -323,7 +323,7 @@ functions:
         __e._time = Math.round(__e._time * 1e6) / 1e6;
 ```
 
-**5. Route the events.** The first Route sends what comes back from Log10x to Splunk, and the second sends the sources its filter picks to Log10x. Put both above your other Routes, in this order. Both have the Final flag on, so no later Route takes these events, and each event reaches Splunk once.
+**5. Route the events.** The first Route sends what comes back from Log10x to Splunk, and the second sends the events its filter matches to Log10x. Put both above your other Routes, in this order. Both have the Final flag on, so no later Route takes these events, and each event reaches Splunk once.
 
 ```yaml title="pipelines/route.yml"
 routes:
@@ -343,7 +343,7 @@ routes:
 
 **6. Set up Splunk.** Create the `tenx_dml` index and the compact index, allow both on the HEC token of the Splunk HEC Destination, and set up the Log10x App as the app's [setup page](https://doc.log10x.com/apps/receiver/compact/splunk/) shows.
 
-**7. Check that it works.** Above the Route to Log10x, add a Route with the same filter, a Pipeline that sets a baseline index, and the Splunk HEC Destination, with the Final flag off. This Route sends an unchanged copy of each event to the baseline index. Compare the two copies with the [searches](https://doc.log10x.com/run/input/forwarder/splunkUF/#receiver-beside-a-heavy-forwarder) of the heavy forwarder setup, then remove the Route.
+**7. Check that it works.** Above the Route to Log10x, add a Route with the same filter, a Pipeline that sets a baseline index, and the Splunk HEC Destination, with the Final flag off. This Route sends an unchanged copy of each event to the baseline index. If Functions that change events sit in the `to_tenx` Pipeline, add them to the baseline Pipeline too. Compare the two copies with the [searches](https://doc.log10x.com/run/input/forwarder/splunkUF/#receiver-beside-a-heavy-forwarder) of the heavy forwarder setup, then remove the Route.
 
 We ran this setup with Cribl 4.21.2 and Splunk Enterprise 10.4.3. Every event carried one indexed field and went to Splunk twice, once through Log10x and once unchanged to a baseline index.
 
@@ -354,4 +354,4 @@ We ran this setup with Cribl 4.21.2 and Splunk Enterprise 10.4.3. Every event ca
 | Stream Worker Group on Kubernetes | 5,000 Kubernetes JSON | 4,998 | 2 | 2,937 of 2,937 sent | 5,000 |
 | Edge Fleet on Kubernetes | 5,000 Kubernetes JSON | 4,998 | 2 | 2,937 of 2,937 sent | 5,000 |
 
-The last column counts the events that match their baseline copy in text, time to the microsecond, host, source and indexed field, when read through `tx`, the Log10x App's search macro that expands compact events. With a field profile, Log10x keeps an event as its original text when its compact form would save too little.
+The last column counts the events that match their baseline copy in text, time to the microsecond, host, source and indexed field, when read through `tx`, the Log10x App's search macro that expands compact events. Each run used a field profile, which keeps an event as its original text when its compact form would save too little.

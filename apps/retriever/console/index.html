@@ -1897,7 +1897,7 @@ function copyRequestContent() {
 }
 
 function escapeHtml(s) {
-  return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 }
 
 function timeAgo(ts) {
@@ -2211,7 +2211,7 @@ function renderEvents(events) {
   events.forEach(ev => {
     const d = new Date(ev.timestamp);
     const ts = d.toTimeString().substring(0,8) + '.' + String(d.getMilliseconds()).padStart(3,'0');
-    const w = ev.workerId ? ev.workerId.substring(0, 8) : '';
+    const w = ev.workerId ? escapeHtml(ev.workerId.substring(0, 8)) : '';
 
     // Try parsing structured JSON
     let level = null;
@@ -2221,7 +2221,7 @@ function renderEvents(events) {
     try {
       const parsed = JSON.parse(ev.message);
       if (parsed.level && parsed.message) {
-        level = parsed.level;
+        level = escapeHtml(parsed.level);
         msgText = parsed.message;
         if (parsed.data) {
           const parts = Object.entries(parsed.data).map(([k,v]) =>

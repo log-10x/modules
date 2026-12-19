@@ -1,0 +1,11 @@
+#
+# 🔟❎ 'run' Cribl Stream and Cribl Edge input module
+
+module:
+
+  name: cribl
+  title: Cribl input
+  description: receive and compact events Cribl Stream or Cribl Edge sends to Splunk
+
+  # 'doc' specifies the markdown doc content, only required when generating docs.
+  doc: +include $=TenXEnv.get("docGenerate") ? "run/modules/input/forwarder/cribl/doc.md":""

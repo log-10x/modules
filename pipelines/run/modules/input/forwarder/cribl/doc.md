@@ -12,7 +12,7 @@ Log10x runs beside each Cribl Worker Node or Edge Node and compacts the events a
 graph LR
     A["<div style='font-size: 14px;'>📂 Sources</div><div style='font-size: 10px;'>Cribl Sources</div>"] --> B["<div style='font-size: 14px;'>🧪 Cribl</div><div style='font-size: 10px;'>Worker Node or Edge Node</div>"]
     B --> E["<div style='font-size: 14px;'>⚡ Log10x</div><div style='font-size: 10px;'>OTLP/gRPC :4317</div>"]
-    E --> C["<div style='font-size: 14px;'>🧪 Cribl</div><div style='font-size: 10px;'>OpenTelemetry Source :24225, Splunk HEC Destination</div>"]
+    E --> C["<div style='font-size: 14px;'>🧪 Cribl</div><div style='font-size: 10px;'>OTLP :24225 → Splunk HEC</div>"]
     C --> D["<div style='font-size: 14px;'>🔍 Splunk</div><div style='font-size: 10px;'>Log10x App</div>"]
 
     classDef input fill:#2563eb,stroke:#1d4ed8,color:#ffffff,stroke-width:2px,rx:8,ry:8
@@ -32,10 +32,6 @@ graph LR
 Cribl's OpenTelemetry Destination sends each event to Log10x on port 4317, and Log10x sends the result back to Cribl's OpenTelemetry Source on port 24225. Cribl then sends the compact events and the template records to Splunk through its Splunk HEC Destination.
 
 ## Setup
-
-!!! warning "Existing Pipelines"
-
-    The Routes to and from Log10x are final and sit above every other Route, so the Pipelines of the other Routes no longer receive the sources sent to Log10x. Put each Function that changes or removes events, such as Mask, Drop, Sampling, Serialize or a Parser that rewrites `_raw`, in the Source's pre-processing Pipeline or at the top of the `to_tenx` Pipeline, above its Code Function. That way Log10x compacts the same text Splunk would otherwise have indexed. Functions that only add fields, such as Lookup or a Parser that extracts fields, can go in the same places, and their fields reach Splunk as indexed fields.
 
 !!! tip "Kubernetes"
 
@@ -113,6 +109,8 @@ Cribl's OpenTelemetry Destination sends each event to Log10x on port 4317, and L
 ??? tenx-transform "Step 4: Pipeline to Log10x"
 
     The Code Function of this Pipeline turns each event into an OTLP log record, with the Splunk metadata as resource attributes and the text as the body. The OTLP Logs Function formats the record for the Destination and needs `preserveNativeAnyValue: true` as well.
+
+    Functions from the Pipelines these sources used before, such as Mask, Drop, Sampling or Lookup, go at the top of this Pipeline, above the Code Function.
 
     ```yaml title="pipelines/to_tenx/conf.yml"
     functions:

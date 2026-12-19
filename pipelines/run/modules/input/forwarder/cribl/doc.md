@@ -33,10 +33,6 @@ Cribl's OpenTelemetry Destination sends each event to Log10x on port 4317, and L
 
 ## Setup
 
-!!! warning "Existing Pipelines"
-
-    The Routes to and from Log10x are final and sit above every other Route, so the Pipelines of the other Routes no longer receive the sources sent to Log10x. Put each Function that changes or removes events, such as Mask, Drop, Sampling, Serialize or a Parser that rewrites `_raw`, in the Source's pre-processing Pipeline or at the top of the `to_tenx` Pipeline, above its Code Function. That way Log10x compacts the same text Splunk would otherwise have indexed. Functions that only add fields, such as Lookup or a Parser that extracts fields, can go in the same places, and their fields reach Splunk as indexed fields.
-
 !!! tip "Kubernetes"
 
     The [install tools](https://doc.log10x.com/apps/mcp/tools/install/) of the Log10x MCP server, which AI assistants use, write the Helm values and the Cribl files of these steps for a Worker Group or Fleet they find in the cluster.
@@ -113,6 +109,8 @@ Cribl's OpenTelemetry Destination sends each event to Log10x on port 4317, and L
 ??? tenx-transform "Step 4: Pipeline to Log10x"
 
     The Code Function of this Pipeline turns each event into an OTLP log record, with the Splunk metadata as resource attributes and the text as the body. The OTLP Logs Function formats the record for the Destination and needs `preserveNativeAnyValue: true` as well.
+
+    Functions from the Pipelines these sources used before, such as Mask, Drop, Sampling or Lookup, go at the top of this Pipeline, above the Code Function.
 
     ```yaml title="pipelines/to_tenx/conf.yml"
     functions:

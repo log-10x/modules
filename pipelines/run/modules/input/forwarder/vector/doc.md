@@ -2,7 +2,7 @@
 icon: simple/vector
 ---
 
-Runs 10x Engine as a [sidecar](https://doc.log10x.com/engine/launcher/sidecar) to [Vector](https://vector.dev) for reporting, receiving, and optimizing events before they ship to their destination (Elasticsearch, Splunk, S3, Kafka, …). Vector and Log10x run as peer processes, Vector sends events to Log10x via its native `socket` sink (newline-delimited JSON over TCP or Unix socket) and receives processed events back via its native `fluent` source (Fluent Forward protocol). Works against any stock Vector build (Linux/macOS/Windows) and the official `vector/vector` Helm chart with a values overlay.
+Log10x runs as a [sidecar](https://doc.log10x.com/engine/launcher/sidecar) beside [Vector](https://vector.dev), which sends it each event through a `socket` sink and takes the event back through a `fluent` source. Before Vector ships the event to Elasticsearch, Splunk, S3, Kafka or another destination, Log10x reports on it, filters it or compacts it.
 
 ## Architecture
 
@@ -33,16 +33,16 @@ graph LR
 
 ### Data Flow
 
-- 📂 **Sources**, Your existing Vector sources (`file`, `kubernetes_logs`, `journald`, `socket`, …) feed events into the enrichment transforms.
-- 🧪 **Transforms**, Your enrichment transforms (`remap`, `filter`, `route`, …) run here exactly once before the event is handed off to Log10x. The recipe places them between your sources and the `tenx_in` sink, so the bypass is structural, not configured.
-- 📤 **socket sink** → Log10x, Vector forwards the enriched event to the Log10x sidecar over TCP `:9000` (or a Unix socket on Linux/macOS) as newline-delimited JSON.
-- ⚡ **10x Engine**, The Receiver app applies rate/policy-based filtering and optionally compacts events for volume reduction.
-- 📥 **fluent source**, Processed events come back to Vector on `:9001` over the Fluent Forward protocol. Only your destination sinks consume `tenx_out`; no transforms sit between them, so enrichment never re-fires.
-- 📤 **Destinations**, Vector's destination sinks (`elasticsearch`, `splunk_hec_logs`, `kafka`, `aws_s3`, …) consume `tenx_out` and ship to the real destinations.
+- 📂 **Sources**: the existing Vector sources, such as `file`, `kubernetes_logs`, `journald` and `socket`, feed the enrichment transforms.
+- 🧪 **Transforms**: the enrichment transforms, such as `remap`, `filter` and `route`, run here once, before the event goes to Log10x. The recipe places them between the sources and the `tenx_in` sink, which keeps them off the return path with no extra setting.
+- 📤 **socket sink** → Log10x: Vector sends the enriched event to the Log10x sidecar as newline-delimited JSON over TCP `:9000`. On Linux and macOS a Unix socket can be used instead.
+- ⚡ **10x Engine**: the Receiver app filters events by rate or policy and can compact them to reduce volume.
+- 📥 **fluent source**: processed events come back to Vector on `:9001` over the Fluent Forward protocol. Only the destination sinks read `tenx_out`, with no transforms in between, so enrichment never runs twice.
+- 📤 **Destinations**: Vector's destination sinks, such as `elasticsearch`, `splunk_hec_logs`, `kafka` and `aws_s3`, read `tenx_out` and ship events to the real destinations.
 
 ### What an event looks like on the way back
 
-The record structure of the original Vector event is preserved end-to-end, every field comes back to your destination sinks with the same name and same position. What changes depends on the Receiver app mode:
+Every field of the original Vector event comes back to your destination sinks with the same name and in the same position. What changes depends on the Receiver app mode:
 
 | Mode | Difference vs the event Vector sent in |
 |------|----------------------------------------|
@@ -51,9 +51,13 @@ The record structure of the original Vector event is preserved end-to-end, every
 | `receiverOptimize true` | The value of the message field (`message` by default, or whatever `vectorInputMessageField` is set to) is replaced with a compact encoded form. A separate `tenx-template` event is emitted with the template needed to decode it. All other fields stay verbatim. |
 | `receiverOptimize true` + `symbolMessageHashField <name>` | Both of the above. |
 
-`symbolMessageHashField` is unset by default, which is what makes the first row true: the receive path hands the record back exactly as it arrived. The pattern hash is still computed and still rides the event inside the engine as `tenx_hash` for metrics and aggregation, it just does not reach the wire. Naming a field opts in, either as a launch argument (`tenx @run/input/forwarder/vector @apps/receiver symbolMessageHashField my_custom_hash`) or as an environment variable of the same name.
+`symbolMessageHashField` is unset by default, so in Receive mode the record comes back exactly as it arrived. The engine still computes the pattern hash and keeps it as `tenx_hash` for metrics and aggregation, but leaves it off the event that goes back to Vector.
 
-The `tag` field stamped by Vector's ingest transform (typically from `.source_type`) is carried on the Forward wire as the Fluent tag, and surfaces as the event's `source` inside Log10x, used for rate-based grouping and emitted back to Vector on the return Forward record. Internally, Log10x's Vector input module reads the message text from the field named by `vectorInputMessageField` (default `message`); when the Receiver app is configured with `k8sExtractorName: fluentK8s`, the `kubernetes.*` sub-object is also materialized as enrichment fields for use by message-pattern and rate filtering.
+To add the hash to the event, name a field in a launch argument (`tenx @run/input/forwarder/vector @apps/receiver symbolMessageHashField my_custom_hash`) or in an environment variable of the same name.
+
+Log10x uses the `tag` field that Vector's ingest transform stamps, from `.source_type` in the recipe, as the event's `source` for rate-based grouping. The tag goes back to Vector as the Fluent tag of the returning Forward record. The message text comes from the `message` field unless `vectorInputMessageField` names another.
+
+When the Receiver app is configured with `k8sExtractorName: fluentK8s`, Log10x also reads the `kubernetes.*` sub-object into enrichment fields, which message-pattern and rate filtering use.
 
 ??? tenx-keyfiles "Key Files"
 
@@ -70,7 +74,7 @@ The `tag` field stamped by Vector's ingest transform (typically from `.source_ty
 tenx @run/input/forwarder/vector @apps/receiver groupJoinLines false
 ```
 
-**2. Wire up your Vector config**, start from the sidecar recipe and add your real sources + destinations:
+**2. Wire up your Vector config.** Start from the sidecar recipe and add your real sources and destinations:
 
 ```yaml title="vector.yaml"
 sources:
@@ -119,4 +123,4 @@ sinks:
     encoding: { codec: json }
 ```
 
-For Splunk integration see the [Log10x App](https://doc.log10x.com/apps/receiver/compact/splunk/) documentation. For Kubernetes deployment via the official Vector Helm chart see the [Helm sidecar overlay](https://doc.log10x.com/apps/receiver/deploy/#vector).
+These steps work with any stock Vector build on Linux, macOS or Windows. For Splunk, see the [Log10x App](https://doc.log10x.com/apps/receiver/compact/splunk/) documentation. For Kubernetes deployment via the official `vector/vector` Helm chart, see the [Helm sidecar overlay](https://doc.log10x.com/apps/receiver/deploy/#vector).

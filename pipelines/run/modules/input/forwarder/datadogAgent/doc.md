@@ -2,7 +2,7 @@
 icon: simple/datadog
 ---
 
-Datadog Agent inputs use a **file relay pattern** with [Fluent Bit + 10x](../fluentbit/) to process events _before_ the Datadog Agent ships them to Datadog. This approach keeps the Datadog Agent as the forwarder (handling buffering, retries, metadata enrichment) while 10x filters and (optionally) compacts events inline.
+In a **file relay**, [Fluent Bit + 10x](../fluentbit/) reads the application's log files, filters and optionally compacts the events, and writes them to a second folder. The Datadog Agent ships that folder to Datadog and keeps its own buffering, retries and metadata enrichment.
 
 ## Architecture
 
@@ -32,11 +32,11 @@ graph LR
 
 ### Data Flow
 
-- 📝 **App Logs (Folder A)** - Application writes logs to original location
-- 🔧 **Fluent Bit + 10x** - Reads from Folder A, filters and (optionally) compacts events
-- 📂 **Processed Logs (Folder B)** - 10x writes processed output to new location
-- 📤 **Datadog Agent** - Monitors Folder B with standard `logs_config`, handles forwarding
-- 🐶 **Datadog** - Receives processed events via standard Intake API
+- 📝 **App Logs (Folder A)**: the application writes its logs to their original location.
+- 🔧 **Fluent Bit + 10x**: Fluent Bit reads Folder A, and 10x filters and optionally compacts the events.
+- 📂 **Processed Logs (Folder B)**: 10x writes the processed events to this new location.
+- 📤 **Datadog Agent**: the Agent monitors Folder B with a standard `logs_config` and forwards the events.
+- 🐶 **Datadog**: Datadog receives the processed events through the standard Intake API.
 
 ### Why File Relay?
 
@@ -49,11 +49,11 @@ graph LR
 
 ### When to Use
 
-This module is recommended for **VM/traditional infrastructure** where the Datadog Agent is already deployed for metrics, APM, and logs. For Kubernetes environments, consider using [Fluent Bit](../fluentbit/) or [OTel Collector](../otel-collector/) as the log forwarder and sending to Datadog via their HTTP API output plugin.
+This module suits **VM/traditional infrastructure** where the Datadog Agent already runs for metrics, APM and logs. On Kubernetes, run [Fluent Bit](../fluentbit/) or the [OTel Collector](../otel-collector/) as the log forwarder, sending to Datadog through its HTTP API output plugin.
 
 ??? tenx-keyfiles "Key Files"
 
-    This module uses the [Fluent Bit forwarder module](../fluentbit/) under the hood:
+    This module uses the [Fluent Bit forwarder module](../fluentbit/):
 
     | File | Purpose |
     |------|---------|

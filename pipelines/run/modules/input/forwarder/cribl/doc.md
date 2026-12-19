@@ -12,9 +12,8 @@ Log10x runs beside each Cribl Worker Node or Edge Node and compacts the events a
 graph LR
     A["<div style='font-size: 14px;'>📂 Sources</div><div style='font-size: 10px;'>Cribl Sources</div>"] --> B["<div style='font-size: 14px;'>🧪 Cribl</div><div style='font-size: 10px;'>Worker Node or Edge Node</div>"]
     B --> E["<div style='font-size: 14px;'>⚡ Log10x</div><div style='font-size: 10px;'>OTLP/gRPC :4317</div>"]
-    E --> C["<div style='font-size: 14px;'>📥 OpenTelemetry Source</div><div style='font-size: 10px;'>Cribl :24225</div>"]
-    C --> H["<div style='font-size: 14px;'>📤 Splunk HEC Destination</div><div style='font-size: 10px;'>compact events, template records</div>"]
-    H --> D["<div style='font-size: 14px;'>🔍 Splunk</div><div style='font-size: 10px;'>Log10x App</div>"]
+    E --> C["<div style='font-size: 14px;'>🧪 Cribl</div><div style='font-size: 10px;'>OpenTelemetry Source :24225, Splunk HEC Destination</div>"]
+    C --> D["<div style='font-size: 14px;'>🔍 Splunk</div><div style='font-size: 10px;'>Log10x App</div>"]
 
     classDef input fill:#2563eb,stroke:#1d4ed8,color:#ffffff,stroke-width:2px,rx:8,ry:8
     classDef filter fill:#ea580c,stroke:#c2410c,color:#ffffff,stroke-width:2px,rx:8,ry:8
@@ -24,7 +23,6 @@ graph LR
     class A input
     class B filter
     class C filter
-    class H filter
     class D output
     class E engine
 ```

@@ -2,11 +2,18 @@
 icon: simple/fluentbit
 ---
 
-Runs the 10x Engine [in-path](https://doc.log10x.com/engine/launcher/sidecar) with your log forwarder to process collected log events _before_ they ship to output destinations (e.g., Splunk, Elasticsearch, S3). Depending on the forwarder, 10x runs as a separate `log10x/edge-10x` sidecar container added via a values or kustomize overlay (Fluentd, Fluent Bit, Logstash, OTel Collector, Vector, Cribl), as an image swap to the embedded 10x variant (Filebeat, `log10x/filebeat-10x`), or as a file relay (Splunk UF, Datadog Agent); 6 of the 9 supported forwarders run the sidecar. Cribl Stream and Cribl Edge send events to 10x over OTLP and receive them back, as the [Cribl](https://doc.log10x.com/run/input/forwarder/cribl/) page shows.
+Log10x runs [in-path](https://doc.log10x.com/engine/launcher/sidecar) with a log forwarder and processes the events it collects before they ship to destinations such as Splunk, Elasticsearch and S3. Depending on the forwarder, Log10x runs as a sidecar container, as an embedded image or as a file relay.
 
-The design enables 10x apps, the [Reporter](https://doc.log10x.com/apps/reporter/) (read-only DaemonSet alongside the forwarder) and the [Receiver](https://doc.log10x.com/apps/receiver/) (embedded or sidecar per forwarder, with pass, sample, [compact](https://doc.log10x.com/apps/receiver/#compact), tier_down, offload, and drop actions plus read-only observation), to process events at the source while integrating with existing log forwarders (e.g., Fluentd/Bit).
+| Runs as | Forwarders |
+|---------|------------|
+| A `log10x/edge-10x` sidecar container, added through a values or kustomize overlay | Fluentd, Fluent Bit, Logstash, OTel Collector, Vector, Cribl |
+| The embedded image `log10x/filebeat-10x`, swapped in for the forwarder's image | Filebeat |
+| A file relay | Splunk UF, Datadog Agent |
+
+Cribl Stream and Cribl Edge send events to Log10x over OTLP and receive them back, as the [Cribl](https://doc.log10x.com/run/input/forwarder/cribl/) page shows.
+
+Two Log10x apps run on these events at the source. The [Reporter](https://doc.log10x.com/apps/reporter/) is a read-only DaemonSet beside the forwarder. The [Receiver](https://doc.log10x.com/apps/receiver/) runs embedded or as a sidecar, depending on the forwarder, and acts on events with pass, sample, [compact](https://doc.log10x.com/apps/receiver/#compact), tier_down, offload and drop, or observes them read-only.
 
 ### :material-toy-brick-outline: Extensibility
 
-All forwarder input [modules](https://doc.log10x.com/engine/module/) utilize core IPC I/O modules (e.g., [stdin](https://doc.log10x.com/run/input/stdin), [Unix](https://doc.log10x.com/run/output/event/unix))
-as building blocks for integrating with bundled forwarders (e.g., Fluentd/Bit) and to serve as a reference for supporting additional forwarder types.
+Every forwarder input [module](https://doc.log10x.com/engine/module/) is built from core IPC I/O modules, such as [stdin](https://doc.log10x.com/run/input/stdin) and [Unix](https://doc.log10x.com/run/output/event/unix), to integrate with forwarders such as Fluentd and Fluent Bit. These modules also serve as a reference for supporting other forwarder types.

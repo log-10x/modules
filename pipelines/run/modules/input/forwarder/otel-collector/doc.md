@@ -2,7 +2,9 @@
 icon: simple/opentelemetry
 ---
 
-Log10x runs as a [sidecar](https://doc.log10x.com/engine/launcher/sidecar) to the [OpenTelemetry Collector](https://opentelemetry.io/docs/collector/). The Collector sends its logs to Log10x and takes them back on a second pipeline, before its destination exporters such as Elasticsearch, Splunk, S3 and Kafka. In the default mode, Log10x counts each message pattern for metrics and returns each record's attributes, timestamp and body unchanged, so Kubernetes metadata such as `k8s.pod.name`, `k8s.namespace.name`, `k8s.container.name` and labels reaches the destinations as it left. With `receiverOptimize true`, Log10x also replaces the body with a compact event, the event's values plus the id of its template, so destinations store less.
+Log10x runs as a [sidecar](https://doc.log10x.com/engine/launcher/sidecar) to the [OpenTelemetry Collector](https://opentelemetry.io/docs/collector/), which sends its logs to Log10x and takes them back on a second pipeline before its destination exporters. Log10x counts each message pattern for metrics and, with `receiverOptimize true`, also replaces each body with a compact event so destinations store less.
+
+In the default mode, each record's attributes, timestamp and body return unchanged. Kubernetes metadata such as `k8s.pod.name`, `k8s.namespace.name`, `k8s.container.name` and labels reaches destinations such as Elasticsearch, Splunk, S3 and Kafka as it left. A compact event holds the event's values plus the id of its template.
 
 ## Architecture
 
@@ -35,10 +37,10 @@ graph LR
 
 - 📂 **Receivers**: the existing OTel receivers, such as `filelog`, `otlp`, `journald` and `kafka`, feed events into the `logs/to-tenx` pipeline.
 - 🧪 **`logs/to-tenx`**: the enrichment processors, such as `k8sattributes`, `resource`, `attributes`, `transform` and `filter`, run here exactly once, before the Collector sends the event to Log10x. They belong to this pipeline only, so none of them runs on the return path.
-- 📤 **OTLP exporter** → Log10x: the Collector forwards the enriched event to the Log10x sidecar over OTLP/gRPC on TCP `:4317`. The request carries resource attributes, scope info, log-record attributes and the body.
-- ⚡ **Log10x**: the Receiver app of Log10x applies rate/policy-based filtering and optionally compacts events for volume reduction.
-- 📥 **`logs/from-tenx`**: processed events come back to the Collector on `:24225` via its OTLP/gRPC receiver. Enrichment processors stay off this pipeline, so each runs once. A Splunk destination adds one processor of its own, shown under [Splunk](#sending-to-splunk).
-- 📤 **Destinations**: the OTel destination exporters, such as `elasticsearch`, `splunkhec`, `kafka` and `awss3`, consume the return pipeline and send the events to the destinations.
+- 📤 **OTLP exporter**: the Collector forwards the enriched event to the Log10x sidecar over OTLP/gRPC on TCP `:4317`. The request carries resource attributes, scope info, log-record attributes and the body.
+- ⚡ **Log10x**: the Log10x Receiver app filters events by rate and policy and can compact them to reduce volume.
+- 📥 **`logs/from-tenx`**: processed events come back to the Collector's OTLP/gRPC receiver on `:24225`. A Splunk destination adds one processor of its own here, shown under [Splunk](#sending-to-splunk).
+- 📤 **Destinations**: the OTel destination exporters, such as `elasticsearch`, `splunkhec`, `kafka` and `awss3`, read the return pipeline and send the events on.
 
 ### Transport
 
@@ -62,9 +64,11 @@ graph LR
 
 ??? tenx-step-config "Step 2: Wire the Collector"
 
-    The config below is the [sidecar recipe](https://github.com/log-10x/modules/blob/main/pipelines/run/modules/input/forwarder/otel-collector/conf/tenx-sidecar.yaml) with a `filelog` receiver. Replace `filelog` with the real receivers and `debug` with the destination exporters. The `logs/to-tenx` pipeline carries everything from sources through enrichment to the `otlp/tenx` exporter, and `logs/from-tenx` carries the returning events straight to the destination exporters.
+    The config below is the [sidecar recipe](https://github.com/log-10x/modules/blob/main/pipelines/run/modules/input/forwarder/otel-collector/conf/tenx-sidecar.yaml) with a `filelog` receiver. Replace `filelog` with the real receivers and `debug` with the destination exporters.
 
-    The OTLP receiver and exporter of this input ship in the core `otelcol` distribution, tested with version 0.151.0 and later. Sending to Splunk adds the `transform` processor and the `splunk_hec` exporter of `otelcol-contrib`.
+    `logs/to-tenx` runs from the receivers through enrichment to the `otlp/tenx` exporter. `logs/from-tenx` takes the returning events straight to the destination exporters.
+
+    The OTLP receiver and exporter ship in the core `otelcol` distribution, and this config runs on version 0.151.0 and later. Sending to Splunk also needs the `transform` processor and the `splunk_hec` exporter from `otelcol-contrib`.
 
     ```yaml title="otelcol.yaml"
     receivers:
@@ -186,9 +190,9 @@ The [Log10x App](https://doc.log10x.com/apps/receiver/compact/splunk/), a Splunk
 
 ## Round Trip
 
-Resource attributes, log-record attributes, timestamps and body return to the Collector, each with the same key and value and in its place: a resource attribute under `Resource`, a log-record attribute on the log record. The `LogRecord.body` carries the message verbatim in its original `AnyValue` shape, so a `body.stringValue` is byte-for-byte unchanged. A returning record leaves severity and the instrumentation scope empty.
+Resource attributes, log-record attributes, timestamps and the body return to the Collector with the same keys and values, each in its place. `LogRecord.body` keeps the message in its original `AnyValue` shape, so a `body.stringValue` returns byte-for-byte unchanged. Severity and the instrumentation scope come back empty.
 
-Log10x reads the incoming record as one flat set of top-level fields and notes which of them arrived under `Resource`. The [OTLP output](https://doc.log10x.com/run/output/event/otlp/) writes those back under `Resource`, writes the configured body field to `LogRecord.body`, and writes every other top-level field as a log-record attribute. In each export, records that share the same resource attributes go out under one `ResourceLogs` entry. A destination exporter that maps resource attributes to its own fields applies them as it would on the original record.
+The [OTLP output](https://doc.log10x.com/run/output/event/otlp/) writes the fields that arrived under `Resource` back under `Resource`, the configured body field to `LogRecord.body`, and every other field as a log-record attribute. Records that share resource attributes go out under one `ResourceLogs` entry per export. An exporter that maps resource attributes to its own fields does so as it would on the original record.
 
 ### By Mode
 
@@ -203,13 +207,15 @@ What else changes between in and out depends on the Receiver app mode:
 
 A template record carries `templateHash` and `template`, plus `templateEncoding`, `timestampFormat` and `timestampZone` when the template has them. Route on `tenx_tag` to send template records to their own destination.
 
-`symbolMessageHashField` is unset by default, so the record returns with its own fields only. The engine computes the pattern hash as `tenx_hash` for metrics and aggregation and keeps it inside the engine. Naming a field opts in, either as a launch argument (`tenx @run/input/forwarder/otel-collector @apps/receiver symbolMessageHashField my_custom_hash`) or as an environment variable of the same name.
+`symbolMessageHashField` is unset by default, so each record returns with its own fields only. The engine still computes the pattern hash as `tenx_hash` for metrics and aggregation, and keeps it inside the engine.
+
+To add the hash to each record, name a field in `symbolMessageHashField`, either as a launch argument (`tenx @run/input/forwarder/otel-collector @apps/receiver symbolMessageHashField my_custom_hash`) or as an environment variable of the same name.
 
 ### Input Fields
 
-Log10x reads the log line text via the JSON field configured by `otelCollectorInputMessageField` (default `body`). The input stamps a `tag` field from `service.name`, falling back to `k8s.pod.name` and then to the literal `"otel"`, and that tag becomes the event's source. All other resource and log-record attributes, such as `k8s.pod.name`, `k8s.namespace.name` and `service.name`, come through as flat top-level fields on the record.
+Log10x reads the log line text from the JSON field named by `otelCollectorInputMessageField` (default `body`). The event's source is a `tag` field the input sets from `service.name`, falling back to `k8s.pod.name` and then to the literal `"otel"`.
 
-The [k8s initializer](https://doc.log10x.com/run/initialize/k8s/) reads the container, pod and namespace names from the `k8s.*` attributes. Per-container rate caps and k8s metric labels therefore need no extra Collector processor.
+All other resource and log-record attributes, such as `k8s.pod.name`, `k8s.namespace.name` and `service.name`, arrive as flat top-level fields on the record. The [k8s initializer](https://doc.log10x.com/run/initialize/k8s/) reads the container, pod and namespace names from the `k8s.*` attributes, so per-container rate caps and k8s metric labels need no extra Collector processor.
 
 ??? tenx-keyfiles "Key Files"
 

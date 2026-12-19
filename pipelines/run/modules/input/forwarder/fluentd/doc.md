@@ -2,7 +2,9 @@
 icon: simple/fluentd
 ---
 
-Runs 10x Engine as a [sidecar](https://doc.log10x.com/engine/launcher/sidecar) to Fluentd for reporting, receiving, and optimizing events before they ship to their destination (Elasticsearch, Splunk, S3, Kafka, …). In the VM/host recipe, Fluentd and Log10x run as peer processes and exchange events over the [Fluent Forward protocol](https://docs.fluentd.org/output/forward); works against any stock Fluentd build (td-agent, fluent-package, OSS) and the official Fluentd Helm chart on Kubernetes via a `log10x/edge-10x` sidecar container (kustomize post-renderer overlay).
+Log10x runs as a [sidecar](https://doc.log10x.com/engine/launcher/sidecar) beside Fluentd and reports on, filters or compacts the events Fluentd hands it. Fluentd then ships the events that come back to their destination, such as Elasticsearch, Splunk, S3 or Kafka.
+
+On a VM or host, Fluentd and Log10x run as peer processes and exchange events over the [Fluent Forward protocol](https://docs.fluentd.org/output/forward). Any stock Fluentd build works (td-agent, fluent-package, OSS), and so does the official Fluentd Helm chart on Kubernetes.
 
 ## Architecture
 
@@ -33,16 +35,16 @@ graph LR
 
 ### Data Flow
 
-- 📂 **Sources**, Your existing Fluentd sources (`tail`, `http`, `forward`, syslog, etc.) route their events into the `@INGEST` label.
-- 🧪 **@INGEST**, Your enrichment filters (`kubernetes_metadata`, `record_transformer`, parsers, …) run here exactly once before the event is handed off to Log10x.
-- 📤 **out_forward** → Log10x, Fluentd forwards the enriched event to the Log10x sidecar over TCP `:24224` (or a Unix socket on Linux/macOS).
-- ⚡ **10x Engine**, The Receiver app applies rate/policy-based filtering and optionally compacts events for volume reduction.
-- 📥 **in_forward → @OUTPUT**, Processed events come back to Fluentd on `:24225` and are routed directly to the `@OUTPUT` label, which holds your destination `<match>` blocks. Filters defined under `@INGEST` are **not** re-applied, so each event is enriched exactly once.
-- 📤 **Destinations**, The original Fluentd tag survives the round trip, so destinations that route on `$TAG` (Splunk index, S3 path, Kafka topic, …) behave the same as if Log10x weren't in the path.
+- 📂 **Sources**: the existing Fluentd sources, such as `tail`, `http`, `forward` and syslog, route their events into the `@INGEST` label.
+- 🧪 **@INGEST**: the enrichment filters, such as `kubernetes_metadata`, `record_transformer` and parsers, run here exactly once, before the event is handed to Log10x.
+- 📤 **out_forward → Log10x**: Fluentd forwards the enriched event to the Log10x sidecar over TCP `:24224` (or a Unix socket on Linux/macOS).
+- ⚡ **10x Engine**: the Receiver app filters events by rate or policy and can compact them to reduce volume.
+- 📥 **in_forward → @OUTPUT**: processed events come back to Fluentd on `:24225` and go straight to the `@OUTPUT` label, which holds the destination `<match>` blocks. Filters under `@INGEST` do not run again, so each event is enriched exactly once.
+- 📤 **Destinations**: the original Fluentd tag returns with the event, so destinations that route on `$TAG`, such as a Splunk index, S3 path or Kafka topic, behave as they would without Log10x.
 
 ### What an event looks like on the way back
 
-The record structure of the original Fluentd event is preserved end-to-end, every field comes back to your `@OUTPUT` label with the same name and same position. What changes depends on the Receiver app mode:
+Every field of the original Fluentd record comes back to your `@OUTPUT` label with the same name and in the same position. What changes in the record body depends on the Receiver app mode:
 
 | Mode | Difference vs the event Fluentd sent in |
 |------|-----------------------------------------|
@@ -51,9 +53,13 @@ The record structure of the original Fluentd event is preserved end-to-end, ever
 | `receiverOptimize true` | The value of the message field (`log` by default, or whatever `fluentdInputMessageField` is set to) is replaced with a compact encoded form. A separate `tenx-template` event is emitted with the template needed to decode it. All other fields stay verbatim. |
 | `receiverOptimize true` + `symbolMessageHashField <name>` | Both of the above. |
 
-`symbolMessageHashField` is unset by default, which is what makes the first row true: the receive path hands the record back exactly as it arrived. The pattern hash is still computed and still rides the event inside the engine as `tenx_hash` for metrics and aggregation, it just does not reach the wire. Naming a field opts in, either as a launch argument (`tenx @run/input/forwarder/fluentd @apps/receiver symbolMessageHashField my_custom_hash`) or as an environment variable of the same name.
+`symbolMessageHashField` is unset by default, so the receive path hands the record back exactly as it arrived. The engine still computes the pattern hash as `tenx_hash` for metrics and aggregation, and keeps it inside the engine.
 
-The original Fluentd tag is carried by the Forward protocol itself and surfaces on the event as its `source` inside Log10x, used for rate-based grouping and emitted back to Fluentd as the wire tag on the return path. Internally, Log10x's Fluentd input module reads the message text from the field named by `fluentdInputMessageField` (default `log`); when the Receiver app is configured with `k8sExtractorName: fluentK8s`, the `kubernetes.*` sub-object is also materialized as enrichment fields for use by message-pattern and rate filtering.
+To add the hash to each record, name a field as a launch argument (`tenx @run/input/forwarder/fluentd @apps/receiver symbolMessageHashField my_custom_hash`) or as an environment variable of the same name.
+
+The Forward protocol carries the original Fluentd tag, which becomes the event's `source` inside Log10x and drives rate-based grouping. On the return path the same tag goes back to Fluentd as the wire tag.
+
+Log10x reads the message text from the field named by `fluentdInputMessageField` (default `log`). When the Receiver app sets `k8sExtractorName: fluentK8s`, Log10x also turns the `kubernetes.*` sub-object into enrichment fields for message-pattern and rate filtering.
 
 ??? tenx-keyfiles "Key Files"
 
@@ -70,7 +76,7 @@ The original Fluentd tag is carried by the Forward protocol itself and surfaces 
 tenx @run/input/forwarder/fluentd @apps/receiver groupJoinLines false
 ```
 
-**2. Wire up your Fluentd config**, copy the sidecar recipe `conf/tenx-sidecar.conf` into it, replace its example `<source>` with yours, and route your sources to `@INGEST`:
+**2. Wire up your Fluentd config.** Copy the sidecar recipe `conf/tenx-sidecar.conf` into it, replace its example `<source>` with yours, and route your sources to `@INGEST`:
 
 ```xml title="fluentd.conf"
 <source>
@@ -90,7 +96,7 @@ tenx @run/input/forwarder/fluentd @apps/receiver groupJoinLines false
 </source>
 ```
 
-**3. Point `@OUTPUT` at your real destinations**, in place of the `stdout` `<match>` in the recipe's `@OUTPUT` label:
+**3. Point `@OUTPUT` at your real destinations.** Replace the `stdout` `<match>` in the recipe's `@OUTPUT` label:
 
 ```xml
 <label @OUTPUT>
@@ -101,4 +107,4 @@ tenx @run/input/forwarder/fluentd @apps/receiver groupJoinLines false
 </label>
 ```
 
-For Splunk integration see the [Log10x App](https://doc.log10x.com/apps/receiver/compact/splunk/) documentation. For Kubernetes deployment, add the `log10x/edge-10x` sidecar on top of the official Fluentd chart via a kustomize post-renderer overlay, see the [Helm chart overlay](https://doc.log10x.com/apps/receiver/deploy/#fluentd).
+For Splunk, see the [Log10x App](https://doc.log10x.com/apps/receiver/compact/splunk/) documentation. On Kubernetes, add the `log10x/edge-10x` sidecar to the official Fluentd chart with a kustomize post-renderer overlay, as the [Helm chart overlay](https://doc.log10x.com/apps/receiver/deploy/#fluentd) shows.

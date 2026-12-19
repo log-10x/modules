@@ -2,7 +2,7 @@
 icon: material/pipe
 ---
 
-Log10x runs beside each Cribl Worker Node or Edge Node and compacts the events a Route sends to it on their way to Splunk, so Splunk indexes less. A compact event holds an event's values and the id of its template, the structure it shares with other events of its kind. Compact events go to one compact index, and each new template goes once to the `tenx_dml` index as a template record. The [Log10x App](https://doc.log10x.com/apps/receiver/compact/splunk/), a Splunk app, expands compact events back to their original text at search time through its `tx` search macro.
+Log10x runs beside each Cribl Worker Node or Edge Node and compacts the events a Route sends to it before Cribl sends them on to Splunk. The [Log10x App](https://doc.log10x.com/apps/receiver/compact/splunk/) expands them back to their original text at search time.
 
 ## Architecture
 
@@ -29,7 +29,13 @@ graph LR
 
 </div>
 
-Cribl's OpenTelemetry Destination sends each event to Log10x on port 4317, and Log10x sends the result back to Cribl's OpenTelemetry Source on port 24225. Cribl then sends the compact events and the template records to Splunk through its Splunk HEC Destination.
+### Data Flow
+
+- 📂 **Sources**: a Route sends the events its filter matches to the `to_tenx` Pipeline.
+- 🧪 **`to_tenx`**: the Pipeline turns each event into an OTLP log record, and the OpenTelemetry Destination sends it to Log10x on port 4317.
+- ⚡ **Log10x**: each event becomes a compact event, its values plus the id of its template. Each new template goes out once as a template record.
+- 📥 **`from_tenx`**: the OpenTelemetry Source takes both back on port 24225, and the Pipeline sets their index and sourcetype.
+- 🔍 **Splunk**: the Splunk HEC Destination sends compact events to the compact index and template records to `tenx_dml`. The Log10x App expands compact events through its `tx` search macro.
 
 ## Setup
 
@@ -67,7 +73,16 @@ Cribl's OpenTelemetry Destination sends each event to Log10x on port 4317, and L
         tenx @run/input/forwarder/otel-collector @apps/receiver receiverOptimize true varMaxRecurIndexes 0 timestampZone UTC timestampMaxPerObject 1 groupJoinLines false @run/fields/<field profile>.yaml
         ```
 
-    The last argument names the source's field profile, a file that lists the fields the source's Splunk add-on reads. With it, Log10x keeps an event as its original text when its compact form would save too little. Profiles ship for Kubernetes JSON (`kubernetes-json`), Windows Security in classic and XML form (`windows-security-classic`, `windows-security-xml`), Sysmon (`sysmon`), FortiGate (`fortigate`) and Splunk Stream DNS, IP and TCP (`stream-dns`, `stream-ip`, `stream-tcp`). Leave the argument out for other sources.
+    The last argument names the source's field profile. With it, Log10x keeps an event as its original text when compacting would save too little. Leave it out for a source with no profile.
+
+    | Source | Profile |
+    |--------|---------|
+    | Kubernetes JSON | `kubernetes-json` |
+    | Windows Security, classic | `windows-security-classic` |
+    | Windows Security, XML | `windows-security-xml` |
+    | Sysmon | `sysmon` |
+    | FortiGate | `fortigate` |
+    | Splunk Stream DNS, IP, TCP | `stream-dns`, `stream-ip`, `stream-tcp` |
 
     Cribl's Event Breakers already split the stream into whole events. `groupJoinLines false` turns off the Log10x step that joins lines into events.
 
@@ -201,19 +216,6 @@ Cribl's OpenTelemetry Destination sends each event to Log10x on port 4317, and L
 
 ??? tenx-validate "Step 7: Check results"
 
-    Between the two Routes of step 6, add a Route with the same filter as `to_tenx` and the Final flag off, sending to the Splunk HEC Destination. Give it a Pipeline that sets a baseline index. If Functions that change events sit in the `to_tenx` Pipeline, add them to the baseline Pipeline too.
+    Search the compact index through the app's `tx` macro, for example `` index=<compact index> `tx` ``. The events come back as their original text.
 
-    While this Route runs, Splunk indexes each chosen event twice: once compact and once unchanged in the baseline index. Compare the two copies with the [comparison searches](https://doc.log10x.com/run/input/forwarder/splunkUF/#receiver-beside-a-heavy-forwarder), then remove the Route.
-
-## Results
-
-We ran this setup with Cribl 4.21.2 and Splunk Enterprise 10.4.3. Every event carried one indexed field and went to Splunk twice, once through Log10x and once unchanged to a baseline index. Each run used the field profile of step 2, so an event whose compact form would save too little stayed as its original text.
-
-| Cribl | Events | Compact | Original text | Template records indexed | Same as baseline |
-|-------|--------|---------|---------------|--------------------------|------------------|
-| Stream, one Worker Node | 20,000 Kubernetes JSON | 19,998 | 2 | 3,306 of 3,306 sent | 20,000 |
-| Stream, one Worker Node | 20,000 Windows Security XML | 19,003 | 997 | 120 of 120 sent | 20,000 |
-| Stream Worker Group on Kubernetes | 5,000 Kubernetes JSON | 4,998 | 2 | 2,937 of 2,937 sent | 5,000 |
-| Edge Fleet on Kubernetes | 5,000 Kubernetes JSON | 4,998 | 2 | 2,937 of 2,937 sent | 5,000 |
-
-The last column counts the events that match their baseline copy in text, time to the microsecond, host, source and indexed field, when read through `tx`.
+    A new template takes about a minute to reach the indexers. Until then its compact events come back unexpanded, with `tenx_expand_refused` set to `no-template`.

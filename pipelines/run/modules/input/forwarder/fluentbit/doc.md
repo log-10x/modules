@@ -2,7 +2,9 @@
 icon: simple/fluentbit
 ---
 
-Runs 10x Engine as a [sidecar](https://doc.log10x.com/engine/launcher/sidecar) to Fluent Bit for reporting, receiving, and optimizing events before they ship to their destination (Elasticsearch, Splunk, S3, Kafka, …). In the VM/host recipe, Fluent Bit and Log10x run as peer processes and exchange events over the [Fluent Forward protocol](https://docs.fluentbit.io/manual/pipeline/outputs/forward) in both directions; works against any stock Fluent Bit build and the official Fluent Bit Helm chart on Kubernetes via a `log10x/edge-10x` sidecar container (`extraContainers` values overlay).
+Log10x runs as a [sidecar](https://doc.log10x.com/engine/launcher/sidecar) beside Fluent Bit and reports on, filters or compacts the events Fluent Bit hands it. Fluent Bit then ships the events that come back to their destination, such as Elasticsearch, Splunk, S3 or Kafka.
+
+On a VM or host, Fluent Bit and Log10x run as peer processes and exchange events in both directions over the [Fluent Forward protocol](https://docs.fluentbit.io/manual/pipeline/outputs/forward). Any stock Fluent Bit build works, and so does the official Fluent Bit Helm chart on Kubernetes.
 
 ## Architecture
 
@@ -33,16 +35,16 @@ graph LR
 
 ### Data Flow
 
-- 📂 **Sources**, Your existing Fluent Bit inputs (`tail`, `http`, `forward`, `systemd`, …) tag events with your normal scheme (e.g. `app.*`, `k8s.*`).
-- 🧪 **Filters**, Your enrichment filters (`kubernetes`, `modify`, `parser`, `lua`, …) `Match` your source tags only (e.g. `Match app.*`). They run exactly once before the event is handed off to Log10x.
-- 📤 **out_forward** → Log10x, A `forward` output with `Match app.*` (or whatever your source tag pattern is) ships the enriched event to the Log10x sidecar over TCP `:24224`. With `Require_ack_response On` (as the recipe sets), Log10x acknowledges a chunk once every record of it is in its output buffer, and Fluent Bit sends again a chunk that was not acknowledged, such as one in flight when either process stops. A record already acknowledged is lost if Log10x is killed while its destination is unreachable.
-- ⚡ **10x Engine**, The Receiver app applies rate/policy-based filtering and optionally compacts events for volume reduction.
-- 📥 **in_forward → destinations**, Processed events come back to Fluent Bit on `:24225` via a `forward` input with `Tag_Prefix tenx.`, which prepends `tenx.` to every returning tag. Your destination outputs `Match tenx.*`; the `tenx.` namespace is what keeps filters from re-firing and the `out_forward` to Log10x from looping events back. Fluent Bit has no label/scope concept, so **tag-prefix namespacing is the bypass mechanism**.
-- 📤 **Destinations**, Your destination outputs (`es`, `splunk`, `kafka`, `s3`, …) `Match tenx.*` and ship to the real destinations. The original tag is preserved after the prefix (`tenx.app.foo`), so destinations that route on the suffix still work.
+- 📂 **Sources**: the existing Fluent Bit inputs, such as `tail`, `http`, `forward` and `systemd`, tag events with their usual scheme, such as `app.*` or `k8s.*`.
+- 🧪 **Filters**: the enrichment filters, such as `kubernetes`, `modify`, `parser` and `lua`, `Match` the source tags only, for example `Match app.*`. They run exactly once, before the event is handed to Log10x.
+- 📤 **out_forward → Log10x**: a `forward` output with `Match app.*`, or another source tag pattern, ships the enriched event to the Log10x sidecar over TCP `:24224`. The recipe sets `Require_ack_response On`, so Log10x acknowledges a chunk once all its records are in its output buffer, and Fluent Bit resends any chunk that was not acknowledged.
+- ⚡ **10x Engine**: the Receiver app filters events by rate or policy and can compact them to reduce volume.
+- 📥 **in_forward → destinations**: processed events come back to Fluent Bit on `:24225` through a `forward` input with `Tag_Prefix tenx.`, which prepends `tenx.` to every returning tag. Fluent Bit has no labels, so this prefix keeps the filters from running again and the `out_forward` from sending the events back to Log10x.
+- 📤 **Destinations**: the destination outputs, such as `es`, `splunk`, `kafka` and `s3`, `Match tenx.*` and ship to the real destinations. The original tag follows the prefix (`tenx.app.foo`), so destinations that route on it still work.
 
 ### What an event looks like on the way back
 
-The record structure of the original Fluent Bit event is preserved end-to-end, every field comes back to your destination outputs with the same name and same position. The wire tag has a `tenx.` prefix prepended on egress (the bypass mechanism); the original tag is the suffix. What changes in the record body depends on the Receiver app mode:
+Every field of the original Fluent Bit record comes back to your destination outputs with the same name and in the same position. The tag gains the `tenx.` prefix, with the original tag after it. What changes in the record body depends on the Receiver app mode:
 
 | Mode | Difference vs the event Fluent Bit sent in |
 |------|--------------------------------------------|
@@ -51,9 +53,13 @@ The record structure of the original Fluent Bit event is preserved end-to-end, e
 | `receiverOptimize true` | The value of the message field (`log` by default, or whatever `fluentbitInputMessageField` is set to) is replaced with a compact encoded form. A separate `tenx-template` event is emitted with the template needed to decode it. All other fields stay verbatim. |
 | `receiverOptimize true` + `symbolMessageHashField <name>` | Both of the above. |
 
-`symbolMessageHashField` is unset by default, which is what makes the first row true: the receive path hands the record back exactly as it arrived. The pattern hash is still computed and still rides the event inside the engine as `tenx_hash` for metrics and aggregation, it just does not reach the wire. Naming a field opts in, either as a launch argument (`tenx @run/input/forwarder/fluentbit @apps/receiver symbolMessageHashField my_custom_hash`) or as an environment variable of the same name.
+`symbolMessageHashField` is unset by default, so the receive path hands the record back exactly as it arrived. The engine still computes the pattern hash as `tenx_hash` for metrics and aggregation, and keeps it inside the engine.
 
-The original Fluent Bit tag is carried by the Forward protocol itself and surfaces on the event as its `source` inside Log10x, used for rate-based grouping and re-emitted as the wire tag on the return path (with `tenx.` prepended by the egress `forward` input). Internally, Log10x's Fluent Bit input module reads the message text from the field named by `fluentbitInputMessageField` (default `log`); when the Receiver app is configured with `k8sExtractorName: fluentK8s`, the `kubernetes.*` sub-object is also materialized as enrichment fields for use by message-pattern and rate filtering.
+To add the hash to each record, name a field as a launch argument (`tenx @run/input/forwarder/fluentbit @apps/receiver symbolMessageHashField my_custom_hash`) or as an environment variable of the same name.
+
+The Forward protocol carries the original Fluent Bit tag, which becomes the event's `source` inside Log10x and drives rate-based grouping. On the return path the same tag goes back out as the wire tag, behind the `tenx.` prefix.
+
+Log10x reads the message text from the field named by `fluentbitInputMessageField` (default `log`). When the Receiver app sets `k8sExtractorName: fluentK8s`, Log10x also turns the `kubernetes.*` sub-object into enrichment fields for message-pattern and rate filtering.
 
 ??? tenx-keyfiles "Key Files"
 
@@ -70,13 +76,13 @@ The original Fluent Bit tag is carried by the Forward protocol itself and surfac
 tenx @run/input/forwarder/fluentbit @apps/receiver groupJoinLines false
 ```
 
-**2. Wire up your Fluent Bit config**, start from a copy of the sidecar recipe:
+**2. Wire up your Fluent Bit config.** Start from a copy of the sidecar recipe:
 
 ```bash
 cp $TENX_MODULES/pipelines/run/modules/input/forwarder/fluentbit/conf/tenx-sidecar.conf /etc/fluent-bit/fluent-bit.conf
 ```
 
-In the copy, replace the example `dummy` input and `modify` filter with your sources, and add the multiline parser file to the `[SERVICE]` section. The example filter reads `CLUSTER_NAME`, and Fluent Bit stops at start when that variable is not set.
+In the copy, replace the example `dummy` input and `modify` filter with your sources, and add the multiline parser file to the `[SERVICE]` section. The example filter reads `CLUSTER_NAME`, and Fluent Bit stops at start if that variable is not set.
 
 ```ini title="fluent-bit.conf"
 # The multiline parser the tail input names (an event starts at a line that
@@ -92,7 +98,7 @@ In the copy, replace the example `dummy` input and `modify` filter with your sou
     multiline.parser event_start
 ```
 
-**3. Point destination outputs at the `tenx.*` namespace** (the recipe defaults to `stdout` for testing):
+**3. Point destination outputs at the `tenx.*` namespace.** The recipe's outputs default to `stdout` for testing:
 
 ```ini
 [OUTPUT]
@@ -101,4 +107,4 @@ In the copy, replace the example `dummy` input and `modify` filter with your sou
     # ... destination config
 ```
 
-For Splunk integration see the [Log10x App](https://doc.log10x.com/apps/receiver/compact/splunk/) documentation. For Kubernetes deployment, add the `log10x/edge-10x` sidecar on top of the official Fluent Bit chart via an `extraContainers` values overlay, see the [Helm chart overlay](https://doc.log10x.com/apps/receiver/deploy/#fluent-bit).
+For Splunk, see the [Log10x App](https://doc.log10x.com/apps/receiver/compact/splunk/) documentation. On Kubernetes, add the `log10x/edge-10x` sidecar to the official Fluent Bit chart with an `extraContainers` values overlay, as the [Helm chart overlay](https://doc.log10x.com/apps/receiver/deploy/#fluent-bit) shows.

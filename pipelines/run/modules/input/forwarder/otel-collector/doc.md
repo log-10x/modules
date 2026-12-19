@@ -210,3 +210,133 @@ service:
 The `transform` processor and the `splunk_hec` exporter ship in `otelcol-contrib`. The HEC token must allow the `tenx_dml` index as well as the index of the compact events. On every event other than a template record, the processor adds `tenx_time`, removes `com.splunk.sourcetype` and lifts a field profile's `fields` map into the event's attributes.
 
 For Splunk integration see the [Log10x App](https://doc.log10x.com/apps/receiver/compact/splunk/) documentation. For Kubernetes deployment via the official OpenTelemetry Collector Helm chart see the [Helm sidecar overlay](https://doc.log10x.com/apps/receiver/deploy/#otel-collector).
+
+## Cribl Stream and Cribl Edge
+
+Log10x runs as its own process on the host of each Cribl Worker Node, and Cribl reaches it over OTLP/gRPC. Cribl's OpenTelemetry Destination hands each event to Log10x on port 4317, and Log10x sends the result back to Cribl's OpenTelemetry Source on port 24225. From there Cribl sends the compact events and the template records to Splunk with its Splunk HEC Destination.
+
+Place Log10x after every Function that changes or removes events, such as Mask, Serialize, Drop, Sampling or a Parser that rewrites `_raw`, so each compact event holds the text Splunk would have indexed. A Function after Log10x reads the compact form of the text. Functions that only add fields, such as a Parser that extracts to fields or a Lookup, can run before Log10x: each field travels as a log-record attribute and comes back as a field of the event, which the Splunk HEC Destination sends as an indexed field. Cribl's Event Breakers already split the stream into whole events, so Log10x runs with `groupJoinLines false`.
+
+**1. Run Log10x** on the host of each Worker Node, with the options the [Log10x App](https://doc.log10x.com/apps/receiver/compact/splunk/) needs. For a source with a field profile, the list of fields its Splunk add-on reads, the profile is the last argument:
+
+```bash
+tenx @run/input/forwarder/otel-collector @apps/receiver receiverOptimize true varMaxRecurIndexes 0 timestampZone UTC timestampMaxPerObject 1 groupJoinLines false @run/fields/<field profile>.yaml
+```
+
+**2. Add a Source and a Destination for Log10x** to the Worker Group, under **Data > Sources** and **Data > Destinations** or in its `inputs.yml` and `outputs.yml`. The Source sets `extractLogs: true`, so each returning log record becomes its own Cribl event. The Destination sets `preserveNativeAnyValue: true`, which keeps OTLP's typed value wrappers (`AnyValue`), so the body reaches Log10x as text.
+
+```yaml title="inputs.yml"
+inputs:
+  from_tenx:
+    type: open_telemetry
+    host: 0.0.0.0
+    port: 24225
+    protocol: grpc
+    otlpVersion: 1.3.1
+    extractLogs: true
+    tls:
+      disabled: true
+```
+
+```yaml title="outputs.yml"
+outputs:
+  to_tenx:
+    type: open_telemetry
+    protocol: grpc
+    otlpVersion: 1.3.1
+    endpoint: 127.0.0.1:4317
+    preserveNativeAnyValue: true
+    onBackpressure: block
+    systemFields: []
+    tls:
+      disabled: true
+```
+
+**3. Add the Pipeline that hands events to Log10x.** A Code Function writes each event as an OTLP log record: the Splunk host, source, sourcetype and index as resource attributes, the other fields as log-record attributes, and the text as the body. The OTLP Logs Function then formats it for the Destination, with native `AnyValue` wrappers kept here too.
+
+```yaml title="pipelines/to_tenx/conf.yml"
+functions:
+  - id: code
+    filter: "true"
+    conf:
+      code: |-
+        // The Splunk event as one OTLP log record: its metadata as resource attributes,
+        // its other fields as log-record attributes, its text as the body.
+        const meta = ['host', 'source', 'sourcetype', 'index'];
+        const res = { 'service.name': __e.sourcetype };
+        for (const [k, name] of [['host', 'host.name'], ['source', 'com.splunk.source'],
+            ['sourcetype', 'com.splunk.sourcetype'], ['index', 'com.splunk.index']]) {
+          if (__e[k] != null) res[name] = __e[k];
+        }
+        const attrs = {};
+        for (const k of Object.keys(__e)) {
+          if (!k.startsWith('_') && !k.startsWith('cribl') && !meta.includes(k) && __e[k] != null) attrs[k] = __e[k];
+        }
+        // Nanoseconds as a string, from whole microseconds, so no digits are rounded.
+        const rec = { time_unix_nano: String(Math.round(__e._time * 1e6)) + '000', body: __e._raw, attributes: attrs };
+        for (const k of Object.keys(__e)) { if (!k.startsWith('__') && k !== '_time') delete __e[k]; }
+        __e.resource = { attributes: res };
+        __e.scope_logs = [{ scope: { name: 'cribl' }, log_records: [rec] }];
+  - id: otlp_logs
+    filter: "true"
+    conf:
+      preserveNativeAnyValue: true
+```
+
+**4. Add the Pipeline for the way back.** Template records go to the `tenx_dml` index with the sourcetype `tenx_dml_raw_json`. Each compact event goes to the compact index as `tenx_encoded`, with the host and source of the original event, and with `tenx_sourcetype` and `tenx_time=sender` as indexed fields, which the Log10x App reads.
+
+```yaml title="pipelines/from_tenx/conf.yml"
+functions:
+  - id: code
+    filter: "true"
+    conf:
+      code: |-
+        // A record from the Receiver as the Splunk event the Log10x App reads.
+        const a = __e.attributes || {};
+        const ra = (__e.resource && __e.resource.attributes) || {};
+        let out;
+        if (a.tenx_tag === 'tenx-template') {
+          const t = { templateHash: a.templateHash, template: a.template };
+          for (const k of ['templateEncoding', 'timestampFormat', 'timestampZone']) { if (a[k] != null) t[k] = a[k]; }
+          out = { _raw: JSON.stringify(t), index: 'tenx_dml', sourcetype: 'tenx_dml_raw_json', source: 'tenx-template', host: ra['host.name'] || 'tenx' };
+        } else {
+          out = Object.assign({}, a.fields, a);
+          delete out.fields;
+          Object.assign(out, {
+            _raw: typeof __e.body === 'string' ? __e.body : JSON.stringify(__e.body),
+            index: '<compact index>',
+            sourcetype: 'tenx_encoded',
+            host: ra['host.name'],
+            source: ra['com.splunk.source'],
+            tenx_sourcetype: ra['com.splunk.sourcetype'],
+            tenx_time: 'sender' });
+        }
+        for (const k of Object.keys(__e)) { if (!k.startsWith('__') && k !== '_time') delete __e[k]; }
+        Object.assign(__e, out);
+        // Round _time to the microsecond, the precision it was sent with.
+        __e._time = Math.round(__e._time * 1e6) / 1e6;
+```
+
+**5. Route the events.** The first Route takes what comes back from Log10x to Splunk, and the second takes the chosen sources to Log10x. Both are final, so each chosen event reaches Splunk once, in its compact form.
+
+```yaml title="pipelines/route.yml"
+routes:
+  - id: from_tenx
+    name: from_tenx
+    filter: __inputId=='open_telemetry:from_tenx'
+    pipeline: from_tenx
+    output: <Splunk HEC Destination>
+    final: true
+  - id: to_tenx
+    name: to_tenx
+    filter: <filter of the chosen sources, such as sourcetype=='XmlWinEventLog'>
+    pipeline: to_tenx
+    output: to_tenx
+    final: true
+```
+
+The HEC token of the Splunk HEC Destination must allow `tenx_dml` and the compact index. Set up the Log10x App as its [setup page](https://doc.log10x.com/apps/receiver/compact/splunk/) shows.
+
+**6. Check that it works.** Above the Route to Log10x, add a Route with the same filter, a Pipeline that sets a baseline index, the Splunk HEC Destination and the final flag off. This Route sends an unchanged copy of each chosen event to the baseline index. Then compare both copies with the searches in [step 7](https://doc.log10x.com/run/input/forwarder/splunkUF/#receiver-beside-a-heavy-forwarder) of the heavy forwarder setup.
+
+Measured on Cribl Stream 4.21.2 with one Worker Node and Splunk Enterprise 10.4.3, in the layout above: 20,000 Kubernetes JSON records and 20,000 Windows Security events in XML, most of the Windows events on several lines, went into a Splunk HEC Source, each with one indexed field of its own. Every event reached Splunk once. All but 2 of the Kubernetes events and all but 997 of the Windows events arrived compact; the field profile sent the others as their original text, as it does for an event whose compact form would save too little. Every template a compact event names reached `tenx_dml`, 3,306 and 120. Through `tx`, every event came back with the text, time to the microsecond, host, source and indexed field of its baseline copy.

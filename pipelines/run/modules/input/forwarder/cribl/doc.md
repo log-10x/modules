@@ -2,7 +2,7 @@
 icon: material/pipe
 ---
 
-Log10x runs beside each Cribl Worker Node or Edge Node and compacts the events Cribl sends to Splunk, so Splunk indexes less. A compact event holds an event's values and the id of its template, the structure it shares with other events of its kind. Compact events go to one compact index, and each new template goes once to the `tenx_dml` index as a template record. The [Log10x App](https://doc.log10x.com/apps/receiver/compact/splunk/), a Splunk app, expands compact events back to their original text at search time through its `tx` search macro.
+Log10x runs beside each Cribl Worker Node or Edge Node and compacts the events a Route sends to it on their way to Splunk, so Splunk indexes less. A compact event holds an event's values and the id of its template, the structure it shares with other events of its kind. Compact events go to one compact index, and each new template goes once to the `tenx_dml` index as a template record. The [Log10x App](https://doc.log10x.com/apps/receiver/compact/splunk/), a Splunk app, expands compact events back to their original text at search time through its `tx` search macro.
 
 ## Architecture
 
@@ -37,15 +37,15 @@ Cribl's OpenTelemetry Destination sends each event to Log10x on port 4317, and L
 
 !!! warning "Existing Pipelines"
 
-    The Routes to and from Log10x are final and sit above every other Route, so the Pipelines of the other Routes no longer receive the sources sent to Log10x. Put each Function that changes or removes events, such as Mask, Drop, Sampling, Serialize or a Parser that rewrites `_raw`, in the Source's pre-processing Pipeline or at the top of the `to_tenx` Pipeline, above its Code Function. Log10x then compacts the text Splunk would have indexed. Functions that only add fields, such as Lookup or a Parser that extracts fields, can go in the same places, and their fields reach Splunk as indexed fields.
+    The Routes to and from Log10x are final and sit above every other Route, so the Pipelines of the other Routes no longer receive the sources sent to Log10x. Put each Function that changes or removes events, such as Mask, Drop, Sampling, Serialize or a Parser that rewrites `_raw`, in the Source's pre-processing Pipeline or at the top of the `to_tenx` Pipeline, above its Code Function. That way Log10x compacts the same text Splunk would otherwise have indexed. Functions that only add fields, such as Lookup or a Parser that extracts fields, can go in the same places, and their fields reach Splunk as indexed fields.
 
 !!! tip "Kubernetes"
 
-    The [install tools](https://doc.log10x.com/apps/mcp/tools/install/) of the Log10x MCP server, Log10x's tools for AI assistants, write the Helm values and the Cribl files of these steps for a Worker Group or Fleet they find in the cluster.
+    The [install tools](https://doc.log10x.com/apps/mcp/tools/install/) of the Log10x MCP server, which AI assistants use, write the Helm values and the Cribl files of these steps for a Worker Group or Fleet they find in the cluster.
 
 ??? tenx-step-deploy "Step 1: Set up Splunk"
 
-    Create the `tenx_dml` index and the compact index, and allow both on the HEC token of the Splunk HEC Destination. Then set up the Log10x App as its [setup page](https://doc.log10x.com/apps/receiver/compact/splunk/) shows.
+    Create the `tenx_dml` index and a compact index of any name, and allow both on the HEC token of the Splunk HEC Destination. Step 5 writes the compact index's name into its Pipeline. Then set up the Log10x App as its [setup page](https://doc.log10x.com/apps/receiver/compact/splunk/) shows.
 
 ??? tenx-run "Step 2: Run Log10x"
 

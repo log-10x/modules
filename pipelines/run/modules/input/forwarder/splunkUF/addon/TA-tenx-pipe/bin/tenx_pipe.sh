@@ -62,5 +62,7 @@ if [ ! -x "$FLUENTBIT" ]; then
 fi
 rm -f "$CONF"
 trap - EXIT
+# splunkd points its children at its own libraries and OpenSSL; Fluent Bit uses the host's.
+unset LD_LIBRARY_PATH OPENSSL_CONF OPENSSL_MODULES SSL_CERT_FILE LDAPCONF
 printf '<stream>\n'
 exec "$FLUENTBIT" -q -c "$CKPT/fluent-bit.conf"

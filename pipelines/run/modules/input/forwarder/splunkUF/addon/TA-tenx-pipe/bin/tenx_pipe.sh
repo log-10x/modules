@@ -60,6 +60,13 @@ EOF
 	;;
 esac
 
+# The script is killed the moment splunkd exits, and Fluent Bit with it, so no record is
+# written to a closed stdout.
+if [ -z "${TENX_PIPE_PDEATHSIG:-}" ] && setpriv --help 2>/dev/null | grep -q pdeathsig; then
+	export TENX_PIPE_PDEATHSIG=1
+	exec setpriv --pdeathsig KILL /bin/sh "$0" "$@"
+fi
+
 CONF=$(mktemp) || exit 1
 trap 'rm -f "$CONF" "$CONF.fb"' EXIT
 awk -v bin="$BIN" -v conf="$CONF" -f "$BIN/tenx_pipe.awk" || exit 1

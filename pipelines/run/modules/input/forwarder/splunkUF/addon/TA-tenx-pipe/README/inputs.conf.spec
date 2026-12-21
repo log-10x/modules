@@ -11,6 +11,13 @@ receiver = <string>
   socket (the Receiver's fluentbitInputPath).
 * Default: 24224
 
+event_start = <regular expression>
+* Joins lines into multi-line events, such as stack traces: a line that
+  matches starts an event, and every other line joins the event before it.
+  Write it to match the start of a line, for example ^\d{4}-\d{2}-\d{2}.
+  It may not hold " or /.
+* Default: each line is an event.
+
 port = <integer>
 * Only in [tenx_pipe://templates]: the port on 127.0.0.1 to which every
   Receiver returns compact events and template records.

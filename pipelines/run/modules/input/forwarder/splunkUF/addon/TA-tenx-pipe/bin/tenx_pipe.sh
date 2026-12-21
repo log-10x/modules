@@ -26,6 +26,10 @@ case "${1:-}" in
                 <title>Port of the Receiver on 127.0.0.1, or its Unix socket</title>
                 <required_on_create>false</required_on_create>
             </arg>
+            <arg name="event_start">
+                <title>Regular expression of the first line of a multi-line event</title>
+                <required_on_create>false</required_on_create>
+            </arg>
             <arg name="port">
                 <title>Port on 127.0.0.1 where the Receivers return records</title>
                 <required_on_create>false</required_on_create>

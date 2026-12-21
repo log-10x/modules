@@ -37,6 +37,11 @@ END {
 	fluentbit = (t && val[t, "fluentbit"] != "") ? val[t, "fluentbit"] : "/opt/fluent-bit/bin/fluent-bit"
 	if (port !~ /^[0-9]+$/) fail("port must be a number")
 
+	ml = 0
+	for (k = 1; k <= n; k++) if (k != t && val[k, "event_start"] != "") ml = 1
+	pf = ckpt "/parsers.conf"
+	if (ml) printf "" > pf
+
 	print "[SERVICE]" > fb
 	print "    Flush                     1" > fb
 	print "    Grace                     5" > fb
@@ -44,6 +49,7 @@ END {
 	print "    storage.path              " ckpt "/storage" > fb
 	print "    storage.sync              normal" > fb
 	print "    storage.backlog.mem_limit 16M" > fb
+	if (ml) print "    Parsers_File              " pf > fb
 
 	sources = 0
 	for (k = 1; k <= n; k++) {
@@ -55,7 +61,17 @@ END {
 		if (path == "") { fail("[tenx_pipe://" s "] needs path"); continue }
 		if (rx !~ /^[0-9]+$/ && rx !~ /^\/[^ \t]+$/) { fail("[tenx_pipe://" s "] receiver must be a port number or a socket path"); continue }
 		if (!word(host) || (val[k, "index"] != "" && !word(val[k, "index"]))) { fail("[tenx_pipe://" s "] has an invalid host or index"); continue }
+		es = val[k, "event_start"]
+		if (es ~ /["\/]/) { fail("[tenx_pipe://" s "] event_start may not hold \" or /"); continue }
 		sources++
+		if (es != "") {
+			print "[MULTILINE_PARSER]" > pf
+			print "    Name          tenx_" s > pf
+			print "    Type          regex" > pf
+			print "    Flush_Timeout 1000" > pf
+			print "    Rule          \"start_state\"  \"/" es "/\"      \"cont\"" > pf
+			print "    Rule          \"cont\"         \"/^(?!" es ")/\"  \"cont\"\n" > pf
+		}
 		print "\n[INPUT]" > fb
 		print "    Name             tail" > fb
 		print "    Path             " path > fb
@@ -64,6 +80,7 @@ END {
 		print "    DB               " ckpt "/" s ".db" > fb
 		print "    Read_from_Head   true" > fb
 		print "    Buffer_Max_Size  1M" > fb
+		if (es != "") print "    multiline.parser tenx_" s > fb
 		print "    storage.type     filesystem" > fb
 		print "\n[OUTPUT]" > fb
 		print "    Name             forward" > fb
@@ -111,6 +128,7 @@ END {
 	print "    Template         {_tenx_xml}" > fb
 	print "    Retry_Limit      False" > fb
 	close(fb)
+	if (ml) close(pf)
 
 	print "CKPT=" shq(ckpt) > conf
 	print "FLUENTBIT=" shq(fluentbit) > conf

@@ -60,8 +60,7 @@ EOF
 	;;
 esac
 
-# The script is killed the moment splunkd exits, and Fluent Bit with it, so no record is
-# written to a closed stdout.
+# The script is killed when its parent, splunkd's process runner, exits, and Fluent Bit with it.
 if [ -z "${TENX_PIPE_PDEATHSIG:-}" ] && setpriv --help 2>/dev/null | grep -q pdeathsig; then
 	export TENX_PIPE_PDEATHSIG=1
 	exec setpriv --pdeathsig KILL /bin/sh "$0" "$@"
@@ -110,10 +109,15 @@ stop() {
 	exit 0
 }
 trap stop TERM INT HUP
+# splunkd's process runner can outlive splunkd for a few seconds, so the script also watches
+# splunkd itself and stops Fluent Bit as soon as splunkd is gone.
 PARENT=$PPID
+SPLUNKD=$(cut -d' ' -f4 "/proc/$PARENT/stat" 2>/dev/null)
+[ "$SPLUNKD" = 1 ] && SPLUNKD=
 while kill -0 "$FB" 2>/dev/null; do
 	[ "$(cut -d' ' -f4 /proc/$$/stat)" = "$PARENT" ] || stop
-	sleep 2
+	[ -z "$SPLUNKD" ] || kill -0 "$SPLUNKD" 2>/dev/null || stop
+	sleep 0.2
 done
 rm -f "$PIDFILE"
 wait "$FB"

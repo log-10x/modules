@@ -198,7 +198,7 @@ This module suits Linux hosts where the Splunk Universal Forwarder reads log fil
 
     **Characters.** Control characters arrive as they are in the file. Bytes that are not valid UTF-8, and NUL, arrive as `\xHH` text, as the forwarder's file monitor writes them.
 
-    **Buffer.** While a Receiver or the forwarder is down, Fluent Bit keeps the lines in its buffer on disk, up to `buffer_limit` (default `1G`) for each source and for the records on their way to the forwarder. When a buffer reaches its limit, Fluent Bit drops its oldest records.
+    **Buffer.** While a Receiver or the forwarder is down, Fluent Bit keeps the lines in its buffer on disk, up to `buffer_limit` (default `1G`) for each source and for the records on their way to the forwarder. When a buffer reaches its limit, Fluent Bit drops its oldest records and logs each dropped chunk with `evicted from output queue`.
 
     **Invalid stanzas.** A stanza with an invalid setting is skipped, and the others run. The input stops only when no source stanza is valid or the template stanza is missing.
 
@@ -222,7 +222,7 @@ This module suits Linux hosts where the Splunk Universal Forwarder reads log fil
 
 ??? tenx-rollback "Switching it off"
 
-    Set `disabled = 1` on a source's stanza and enable the forwarder's monitor of its files. That source stops once the forwarder reloads its inputs, and the other stanzas run on. The monitor reads on from the position it saved before the switch, so the lines the add-on sent since then are indexed a second time, raw.
+    Set `disabled = 1` on a source's stanza and enable the forwarder's monitor of its files. That source stops once the forwarder reloads its inputs, and the other stanzas run on. Lines of that source still on their way to the forwarder at that moment are not indexed. The monitor reads on from the position it saved before the switch, so the lines the add-on sent since then are indexed a second time, raw.
 
     To remove the add-on, disable every stanza, then delete the `TA-tenx-pipe` folder and the checkpoint folder.
 

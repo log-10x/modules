@@ -1,9 +1,12 @@
 #!/bin/sh
-# Splunk modular input in XML streaming mode, one instance for all stanzas.
+# Splunk modular input: splunkd starts this process and indexes the events it writes to stdout
+# in Splunk's XML streaming format. One instance serves all stanzas.
 # Reads the configuration splunkd sends on stdin, writes a Fluent Bit configuration to the
-# checkpoint directory and replaces itself with Fluent Bit. Fluent Bit tails the files of each
-# source stanza, hands each line to that stanza's Receiver on 127.0.0.1, takes the compact
-# events and template records back on 127.0.0.1, and writes them to stdout as <event> elements.
+# checkpoint directory (the folder splunkd keeps for this input's state) and runs Fluent Bit.
+# Fluent Bit tails the files of each source stanza, hands each line to that stanza's Receiver
+# on 127.0.0.1 or a Unix socket, takes the compact events and template records back on
+# 127.0.0.1, and writes them to stdout as <event> elements.
+# This script stays as Fluent Bit's parent and stops it when splunkd stops the input or exits.
 
 BIN=$(cd "$(dirname "$0")" && pwd)
 
@@ -30,6 +33,14 @@ case "${1:-}" in
                 <title>Regular expression of the first line of a multi-line event</title>
                 <required_on_create>false</required_on_create>
             </arg>
+            <arg name="start">
+                <title>end or head: where the first start reads existing files</title>
+                <required_on_create>false</required_on_create>
+            </arg>
+            <arg name="buffer_limit">
+                <title>Most each buffer on disk may hold</title>
+                <required_on_create>false</required_on_create>
+            </arg>
             <arg name="port">
                 <title>Port on 127.0.0.1 where the Receivers return records</title>
                 <required_on_create>false</required_on_create>
@@ -53,16 +64,48 @@ CONF=$(mktemp) || exit 1
 trap 'rm -f "$CONF" "$CONF.fb"' EXIT
 awk -v bin="$BIN" -v conf="$CONF" -f "$BIN/tenx_pipe.awk" || exit 1
 . "$CONF"
-
-mkdir -p "$CKPT" || exit 1
 mv "$CONF.fb" "$CKPT/fluent-bit.conf" || exit 1
+rm -f "$CONF"
+trap - EXIT
 if [ ! -x "$FLUENTBIT" ]; then
 	echo "tenx_pipe: Fluent Bit not found at $FLUENTBIT; set fluentbit in [tenx_pipe://templates]" >&2
 	exit 1
 fi
-rm -f "$CONF"
-trap - EXIT
+
+# A Fluent Bit left by an earlier start holds the port and the file positions. It is killed
+# without a flush, so the records it holds are sent again by the new one.
+PIDFILE="$CKPT/fluent-bit.pid"
+if [ -s "$PIDFILE" ]; then
+	old=$(cat "$PIDFILE")
+	if tr '\0' ' ' < "/proc/$old/cmdline" 2>/dev/null | grep -qF "$CKPT/fluent-bit.conf"; then
+		echo "tenx_pipe: stopping Fluent Bit $old left by an earlier start" >&2
+		kill -KILL "$old" 2>/dev/null
+		while kill -0 "$old" 2>/dev/null; do sleep 1; done
+	fi
+fi
+
 # splunkd points its children at its own libraries and OpenSSL; Fluent Bit uses the host's.
 unset LD_LIBRARY_PATH OPENSSL_CONF OPENSSL_MODULES SSL_CERT_FILE LDAPCONF
+
+DEATHSIG=
+setpriv --help 2>/dev/null | grep -q pdeathsig && DEATHSIG="setpriv --pdeathsig KILL"
 printf '<stream>\n'
-exec "$FLUENTBIT" -q -c "$CKPT/fluent-bit.conf"
+$DEATHSIG "$FLUENTBIT" -q -c "$CKPT/fluent-bit.conf" &
+FB=$!
+echo "$FB" > "$PIDFILE"
+
+# Fluent Bit stops without a flush: what it still holds is sent again at the next start,
+# where a flush into a closing pipe would count as delivered.
+stop() {
+	kill -KILL "$FB" 2>/dev/null
+	rm -f "$PIDFILE"
+	exit 0
+}
+trap stop TERM INT HUP
+PARENT=$PPID
+while kill -0 "$FB" 2>/dev/null; do
+	[ "$(cut -d' ' -f4 /proc/$$/stat)" = "$PARENT" ] || stop
+	sleep 2
+done
+rm -f "$PIDFILE"
+wait "$FB"

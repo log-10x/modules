@@ -97,7 +97,8 @@ echo "$FB" > "$PIDFILE"
 # Fluent Bit stops without a flush: what it still holds is sent again at the next start,
 # where a flush into a closing pipe would count as delivered.
 stop() {
-	kill -KILL "$FB" 2>/dev/null
+	exec 2>/dev/null
+	kill -KILL "$FB"
 	rm -f "$PIDFILE"
 	exit 0
 }

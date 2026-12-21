@@ -10,15 +10,21 @@ local function xml_char(c)
   return XML[c] or string.format("&#%d;", c:byte())
 end
 
--- Splunk reads the stream as UTF-8: each byte that does not belong to a valid UTF-8
--- sequence becomes U+FFFD, and so do the noncharacters U+FFFE and U+FFFF.
+local function hex(s)
+  return (s:gsub(".", function(c) return string.format("\\x%02X", c:byte()) end))
+end
+
+-- Splunk reads the stream as UTF-8 and cannot carry NUL. Each byte that does not belong to a
+-- valid UTF-8 sequence, NUL, and the noncharacters U+FFFE and U+FFFF become \xHH text, the
+-- form the forwarder's file monitor gives such bytes.
 local function utf8_valid(s)
-  if not s:find("[\128-\255]") then return s end
+  if not s:find("[%z\128-\255]") then return s end
   local out, i, n = {}, 1, #s
   while i <= n do
     local b, len = s:byte(i), 0
     local lo, hi = 0x80, 0xBF
-    if b < 0x80 then len = 1
+    if b == 0 then len = 0
+    elseif b < 0x80 then len = 1
     elseif b >= 0xC2 and b <= 0xDF then len = 2
     elseif b >= 0xE0 and b <= 0xEF then
       len = 3
@@ -36,15 +42,15 @@ local function utf8_valid(s)
       end
     end
     if ok and len == 3 and b == 0xEF and s:byte(i + 1) == 0xBF and s:byte(i + 2) >= 0xBE then
-      out[#out + 1] = "\239\191\189"; i = i + 3
+      out[#out + 1] = hex(s:sub(i, i + 2)); i = i + 3
     elseif ok then out[#out + 1] = s:sub(i, i + len - 1); i = i + len
-    else out[#out + 1] = "\239\191\189"; i = i + 1 end
+    else out[#out + 1] = hex(s:sub(i, i)); i = i + 1 end
   end
   return table.concat(out)
 end
 
 local function xml(s)
-  return (utf8_valid(tostring(s)):gsub("[&<>%z\1-\8\11-\31]", xml_char))
+  return (utf8_valid(tostring(s)):gsub("[&<>\1-\8\11-\31]", xml_char))
 end
 
 local JSON = { ['"'] = '\\"', ["\\"] = "\\\\", ["\b"] = "\\b", ["\f"] = "\\f",
@@ -80,7 +86,7 @@ local function json(v)
 end
 
 -- Before the Receiver: the Receiver refuses a batch of records that holds invalid UTF-8, so
--- such bytes become U+FFFD here, and a multi-line event joined by Fluent Bit loses the
+-- such bytes become \xHH text here, and a multi-line event joined by Fluent Bit loses the
 -- newline of its last line.
 function prepare(tag, ts, record)
   local log = record.log

@@ -125,16 +125,15 @@ test('control characters become character references', { skip: !lua }, () => {
   assert.match(r.stdout, /<data>a&#27;\[31mb&#1;c\tc&lt;&amp;&gt;<\/data>/);
 });
 
-test('bytes outside UTF-8 and U+FFFE become U+FFFD', { skip: !lua }, () => {
-  const fffd = '\xef\xbf\xbd';
-  const r = runLua(EVENT('"x\\255y\\237\\160\\128z\\239\\191\\190w\\195"'));
-  assert.ok(r.stdout.includes(`<data>x${fffd}y${fffd}${fffd}${fffd}z${fffd}w${fffd}</data>`), r.stdout);
+test('NUL, bytes outside UTF-8 and U+FFFE become \\xHH text', { skip: !lua }, () => {
+  const r = runLua(EVENT('"x\\255y\\237\\160\\128z\\239\\191\\190w\\0v\\195"'));
+  assert.ok(r.stdout.includes('<data>x\\xFFy\\xED\\xA0\\x80z\\xEF\\xBF\\xBEw\\x00v\\xC3</data>'), r.stdout);
 });
 
 test('the input side repairs UTF-8 and drops the newline Fluent Bit keeps after a joined event', { skip: !lua }, () => {
   const r = runLua(`local code, ts, rec = prepare("tenx_pipe.a", 1, {log = "first\\nsecond\\255\\n"})
 io.write(code, " ", rec.log)`);
-  assert.equal(r.stdout, '2 first\nsecond\xef\xbf\xbd');
+  assert.equal(r.stdout, '2 first\nsecond\\xFF');
 });
 
 test('a record with no stanza is dropped with a message', { skip: !lua }, () => {

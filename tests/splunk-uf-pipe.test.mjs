@@ -141,3 +141,10 @@ test('a record with no stanza is dropped with a message', { skip: !lua }, () => 
   assert.equal(r.stdout, '-1');
   assert.match(r.stderr, /tenx_pipe: dropped a record with tag tenx\.other/);
 });
+
+test("the Receiver's connection notice is dropped without a message", { skip: !lua }, () => {
+  const r = runLua(`local code = to_xml("tenx.tenx-stdout", {sec = 1, nsec = 0},
+  {message = "10x engine connected to 127.0.0.1:24225"}) io.write(code)`);
+  assert.equal(r.stdout, '-1');
+  assert.equal(r.stderr, '');
+});

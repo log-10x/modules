@@ -99,6 +99,8 @@ function prepare(tag, ts, record)
 end
 
 function to_xml(tag, ts, record)
+  -- The Receiver's own notice that it connected to this port.
+  if tag == "tenx.tenx-stdout" then return -1, ts, record end
   local stanza, host, index = record._tenx_stanza, record._tenx_host, record._tenx_index
   if not stanza then
     io.stderr:write("tenx_pipe: dropped a record with tag ", tostring(tag), " that matches no stanza\n")

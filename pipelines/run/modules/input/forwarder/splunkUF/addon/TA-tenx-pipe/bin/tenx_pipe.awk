@@ -19,6 +19,10 @@ function warn(msg) { print "tenx_pipe: " msg > "/dev/stderr" }
 function fatal(msg) { warn(msg); bad = 1 }
 function word(s) { return s ~ /^[A-Za-z0-9_.:-]+$/ }
 function size(s) { return s ~ /^[0-9]+[KMG]?$/ }
+function bytes(s,    u) {
+	u = substr(s, length(s)); s += 0
+	return sprintf("%.0f", s * (u == "K" ? 1024 : u == "M" ? 1048576 : u == "G" ? 1073741824 : 1))
+}
 function on(s) { return s ~ /^(1|[Tt]|[Tt][Rr][Uu][Ee]|[Yy]|[Yy][Ee][Ss])$/ }
 function out(s) { print s > fb }
 
@@ -42,6 +46,8 @@ END {
 	fluentbit = val[t, "fluentbit"] != "" ? val[t, "fluentbit"] : "/opt/fluent-bit/bin/fluent-bit"
 	limit = val[t, "buffer_limit"] != "" ? val[t, "buffer_limit"] : "1G"
 	if (port !~ /^[0-9]+$/) fatal("[tenx_pipe://templates] port must be a number")
+	replay = val[t, "replay"] != "" ? val[t, "replay"] : "5"
+	if (replay !~ /^[0-9]+$/) fatal("[tenx_pipe://templates] replay must be a number of seconds")
 	if (!size(limit)) fatal("[tenx_pipe://templates] buffer_limit must be a size such as 1G")
 	thost = word(val[t, "host"]) ? val[t, "host"] : server_host
 	if (bad) exit 1
@@ -155,8 +161,8 @@ END {
 	out("\n[OUTPUT]")
 	out("    Name             file")
 	out("    Match            tenx.*")
-	out("    Path             /dev")
-	out("    File             stdout")
+	out("    Path             " ckpt "/spool")
+	out("    File             events")
 	out("    Format           template")
 	out("    Template         {_tenx_xml}")
 	out("    Retry_Limit      False")
@@ -165,6 +171,8 @@ END {
 
 	print "CKPT=" shq(ckpt) > conf
 	print "FLUENTBIT=" shq(fluentbit) > conf
+	print "LIMIT=" bytes(limit) > conf
+	print "REPLAY=" replay > conf
 	close(conf)
 	exit 0
 }

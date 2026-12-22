@@ -36,7 +36,15 @@ fluentbit = <string>
 * Default: /opt/fluent-bit/bin/fluent-bit
 
 buffer_limit = <size>
-* Only in [tenx_pipe://templates]: the most each source, and the output to
-  the forwarder, may hold in the buffer on disk, such as 512M or 1G. When a
-  limit is reached, Fluent Bit drops the oldest records of that buffer.
+* Only in [tenx_pipe://templates]: the most each source's buffer, and the spool
+  of events on their way to the forwarder, may hold on disk, such as 512M or
+  1G. When a limit is reached, the oldest records are dropped.
 * Default: 1G
+
+replay = <integer>
+* Only in [tenx_pipe://templates]: seconds. The input passes no events to the
+  forwarder while the forwarder has no working connection to an indexer. If the
+  forwarder restarts before the connection is back, the input sends the events
+  again from this many seconds before the connection was seen to be down.
+* 0 sends none again.
+* Default: 5

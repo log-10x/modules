@@ -26,11 +26,6 @@ module:
       required: false
       defValue: false
       doc: |
-        the Reporter's configuration sets it to `true`: a forwarder input's
-        return output is not constructed and no event is written back to the
-        forwarder. Declared here as well as in the
-        [forwarder inputs](https://doc.log10x.com/run/input/forwarder/) module
-        so that the Reporter's own setting is accepted when the Reporter runs
-        with an input that is not a forwarder input module, such as the
-        [Forward input](https://doc.log10x.com/run/input/forward/) of the
-        Reporter chart.
+        The Reporter's configuration sets this to `true`, so a
+        [forwarder input](https://doc.log10x.com/run/input/forwarder/) writes no
+        event back to the forwarder.

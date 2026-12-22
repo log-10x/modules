@@ -158,6 +158,15 @@ This module suits Linux hosts where the Splunk Universal Forwarder reads log fil
 
         The push carries each file's mode as it is in `deployment-apps`. Where `bin/tenx_pipe.sh` lost its execute bit there, the forwarder logs `Unable to run ".../tenx_pipe.sh --scheme": child failed to start: Permission denied` and the input does not start.
 
+    Turn on indexer acknowledgement in the forwarder's `outputs.conf`. A restart of the forwarder then delivers the events already on their way to the indexers before it completes:
+
+    ```ini title="outputs.conf"
+    [tcpout:<group>]
+    useACK = true
+    ```
+
+    The setting applies to everything the forwarder sends to that group. When an acknowledgement is lost, for example in an indexer restart, the forwarder sends the block again and its events are indexed twice.
+
     The user the forwarder runs as reads the add-on's folder, runs `bin/tenx_pipe.sh`, and reads each log file. Where the forwarder runs as a user other than root, that user needs read on each log file and search on its folders, for example through the group `splunk` with modes `640` and `750`. A file it cannot read is not indexed, and Fluent Bit logs `read error, check permissions` with the file's path.
 
 ??? tenx-step-config "Step 5: Add a stanza for each source"
@@ -214,7 +223,7 @@ This module suits Linux hosts where the Splunk Universal Forwarder reads log fil
 
 ??? tenx-recovery "Restarts and outages"
 
-    After a forwarder restart, Fluent Bit starts with the forwarder and reads on from its saved position in each file, so lines written while the forwarder was stopped are read then. Fluent Bit stops when the forwarder stops or restarts, and at once when splunkd is killed. The records it had not yet written to the forwarder are sent again at the next start.
+    After a forwarder restart, Fluent Bit starts with the forwarder and reads on from its saved position in each file, so lines written while the forwarder was stopped are read then. Fluent Bit stops as soon as splunkd logs that it is shutting down, and at once when splunkd is killed. The records it had not yet written to the forwarder are sent at the next start. With `useACK = true` from step 4, a restart loses no line and indexes none twice.
 
     While a Receiver is stopped, Fluent Bit keeps the lines in its buffer and sends them on its retry schedule once the Receiver is back. The wait between tries grows, so their compact events can arrive minutes after the Receiver is back.
 

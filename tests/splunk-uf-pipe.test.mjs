@@ -174,6 +174,7 @@ async function endsOn(logFile, line) {
   const ended = await Promise.race([exited, wait(5000)]);
   child.kill('SIGTERM');
   await exited;
+  await wait(500);
   return { ended, fluentBitLeft: existsSync(`/proc/${fb}`) };
 }
 

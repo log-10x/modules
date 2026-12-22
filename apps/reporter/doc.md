@@ -149,9 +149,10 @@ An AI agent can run this install through the [MCP server](https://doc.log10x.com
 
     === ":simple-splunk: Splunk UF"
 
-        Fluent Bit reads the application's logs, sends the Reporter a copy and writes them to a folder the forwarder monitors:
+        Run Fluent Bit with this config, and monitor the folder it writes:
 
         ```toml title="tenx-report.conf"
+        # Fluent Bit reads the application's logs in place of the forwarder.
         # Create /var/log/processed first.
         [SERVICE]
             Flush        1

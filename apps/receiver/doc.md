@@ -395,6 +395,11 @@ Compact works on Splunk for events up to 256 KB, and on self-hosted Elasticsearc
 
     Run each command in its own terminal, in this order, with the variables of Steps 2 and 7 set.
 
+    ```bash title="Compact, sample, tier_down or offload"
+    # End the tenx command with outputSoftDrop true. Fluent-bit example:
+    tenx run @run/input/forwarder/fluentbit @apps/receiver groupJoinLines false outputSoftDrop true
+    ```
+
     === ":simple-fluentd: Fluentd"
 
         ```bash
@@ -455,11 +460,6 @@ Compact works on Splunk for events up to 256 KB, and on self-hosted Elasticsearc
         fluent-bit -c /etc/fluent-bit/tenx-sidecar.conf
         sudo systemctl restart datadog-agent
         ```
-
-    ```bash title="Compact, sample, tier_down or offload"
-    # End the tenx command with outputSoftDrop true. Fluent-bit example:
-    tenx run @run/input/forwarder/fluentbit @apps/receiver groupJoinLines false outputSoftDrop true
-    ```
 
 ??? tenx-checklist "Step 10: Verify"
 

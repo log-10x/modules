@@ -235,7 +235,7 @@ This module suits Linux hosts where the Splunk Universal Forwarder reads log fil
 
     Set `disabled = 1` on a source's stanza and enable the forwarder's monitor of its files. That source stops once the forwarder reloads its inputs, and the other stanzas run on. Lines of that source still on their way to the forwarder at that moment are not indexed. The monitor reads on from the position it saved before the switch, so the lines the add-on sent since then are indexed a second time, raw.
 
-    To remove the add-on, disable every stanza, then delete the `TA-tenx-pipe` folder and the checkpoint folder.
+    To remove the add-on, delete the `TA-tenx-pipe` folder, restart the forwarder, then delete the checkpoint folder. Until the restart, the forwarder keeps trying to start the add-on and logs an error each time.
 
 ## File relay
 

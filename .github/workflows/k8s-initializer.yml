@@ -5,6 +5,7 @@ on:
     paths:
       - 'pipelines/run/modules/initialize/k8s/**'
       - 'pipelines/run/modules/input/forwarder/*/stream.yaml'
+      - 'pipelines/run/modules/input/forwarder/splunkUF/addon/**'
       - 'tests/**'
       - '.github/workflows/k8s-initializer.yml'
 

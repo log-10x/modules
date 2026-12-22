@@ -215,7 +215,7 @@ This module suits Linux hosts where the Splunk Universal Forwarder reads log fil
 
 ??? tenx-validate "Step 6: Check results"
 
-    Search the compact index through the app's `tx` macro, for example `` index=<compact index> `tx` ``. The events come back as their original text. A new template takes about a minute to reach the indexers, and until then its compact events come back unexpanded.
+    Search the compact index through the app's `tx` macro, for example `` index=<compact index> `tx` ``. The events come back as their original text. A new template takes about a minute to reach the indexers, and the Log10x App loads new templates every 5 minutes, so its compact events can come back unexpanded for that much longer.
 
     The add-on's errors, such as a skipped stanza or a missing Fluent Bit, appear in the forwarder's `splunkd.log` as `ERROR ExecProcessor` lines that name `tenx_pipe.sh`. The forwarder also sends them to the `_internal` index:
 

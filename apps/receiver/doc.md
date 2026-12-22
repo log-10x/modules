@@ -309,7 +309,7 @@ Compact works on Splunk for events up to 256 KB, and on self-hosted Elasticsearc
 
     === ":material-arrow-decision: Routes"
 
-        With `outputSoftDrop true` (Step 9), lines return with their action in the `routeState` field. In the forwarder, send `offload` to your bucket and `tier_down` to the cheaper tier, and discard `drop`.
+        In the forwarder, route each line by its `routeState` field: `offload` to your bucket, `tier_down` to the cheaper tier, and discard `drop`.
 
     === ":material-eye-outline: Read-only"
 
@@ -463,11 +463,9 @@ Compact works on Splunk for events up to 256 KB, and on self-hosted Elasticsearc
 
 ??? tenx-checklist "Step 10: Verify"
 
-    Check the [log file](https://doc.log10x.com/manage/logging/) for errors, and that events are counted:
+    Check that events are counted. Errors are written to the [log file](https://doc.log10x.com/manage/logging/).
 
     ```bash
-    grep -i error /var/log/tenx/tenx.log
-
     # With the Prometheus scrape of Step 6. If node_exporter uses port 9100,
     # set PROMETHEUS_SCRAPE_PORT in Step 2.
     curl -s http://localhost:9100/metrics | grep "^all_events_summaryBytes_total"

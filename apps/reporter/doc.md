@@ -279,11 +279,9 @@ An AI agent can run this install through the [MCP server](https://doc.log10x.com
 
 ??? tenx-checklist "Step 8: Verify"
 
-    Check the [log file](https://doc.log10x.com/manage/logging/) for errors, and that events are counted:
+    Check that events are counted. Errors are written to the [log file](https://doc.log10x.com/manage/logging/).
 
     ```bash
-    grep -i error /var/log/tenx/tenx.log
-
     # With the Prometheus scrape of Step 6
     curl -s http://localhost:9100/metrics | grep "^emitted_events_summaryBytes_total"
     ```

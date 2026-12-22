@@ -20,10 +20,6 @@ module:
 
   options:
 
-    # The two underlying engine options are `receiverOptimize` and `receiverReadOnly`.
-    # Helm charts expose user-friendly `mode` and `optimize` values that translate
-    # to these options at install time.
-
     - names:
       - receiverOptimize
       description: enable optimization (compact mode) to encode emitted events for volume reduction
@@ -31,32 +27,24 @@ module:
       required: false
       defValue: false
       doc: |
-        enables compact mode on the receiver (read-write only). When true, the
-        receiver encodes emitted events using the [encode](https://doc.log10x.com/api/js/#TenXObject+encode)
-        function, reducing log volume on compaction-capable destinations
-        (Splunk, self-hosted Elasticsearch 8.17.0 and OpenSearch 2.19.0; a
-        no-op elsewhere) before
-        shipping to the destination.
+        Compacts every event the Receiver returns to the forwarder. When false,
+        the Receiver returns the original text.
 
-        When false (default), the receiver in read-write mode receives events
-        but emits them in their original plain-text form via the
-        [fullText](https://doc.log10x.com/api/js/#TenXBaseObject+fullText) field.
+        Set it for Splunk, self-hosted Elasticsearch 8.17.0 and OpenSearch 2.19.0,
+        which expand compact events at search time. To compact chosen services
+        only, leave this false, set `outputSoftDrop` to true and name them in the
+        [action file](https://doc.log10x.com/run/receive/rate/#actions).
 
-        Has no effect when `receiverReadOnly=true` (no events are written back
-        to the forwarder in read-only mode).
+        Has no effect when `receiverReadOnly` is true.
 
-        **Effect on forwarder output:**
-        When optimization is enabled, the forwarder outputs compacted events and the
-        aggregator tracks `optimized_size` metrics to measure optimization effectiveness.
-        With [compactFields](https://doc.log10x.com/run/transform/fields/) set, the
-        `compact_events` aggregator counts the events the receiver compacts as
-        `compact_events_summaryVolume`. Its `compact_fields_whole` tag holds the reason an
-        event was written whole, and is empty for an event written compact with its fields.
+        The `optimized_size` metric holds the size of the compact events. With
+        [compactFields](https://doc.log10x.com/run/transform/fields/) set,
+        `compact_events_summaryVolume` counts them, and its `compact_fields_whole`
+        tag gives the reason an event was written whole.
 
-        **Usage (helm chart value):**
-        ```yaml
-        receiver:
-          optimize: true
+        **Usage:**
+        ```bash
+        tenx run @run/input/forwarder/fluentbit @apps/receiver receiverOptimize true
         ```
 
     - names:
@@ -66,36 +54,13 @@ module:
       required: false
       defValue: false
       doc: |
-        enables read-only mode on the receiver. When true, the receiver reads
-        events from the coupled forwarder, runs aggregators, and publishes
-        `emitted_events` / `all_events` TenXSummary metrics, but does **not**
-        write events back to the forwarder.
+        Reads events and publishes the `all_events` and `emitted_events` metrics.
+        No event is written back to the forwarder, which keeps its own outputs.
 
-        Read-only mode is for observation deployments where the receiver acts
-        as a passive metrics emitter. Read-write mode (default) is for
-        receiving and compact-mode deployments where the receiver shapes the
-        event stream the forwarder ships to its destination.
+        To run read-only in a separate process or pod, use the
+        [Reporter](https://doc.log10x.com/apps/reporter/).
 
-        For the parallel-DaemonSet observation pattern (separate pod, not in
-        the forwarder's pipeline), use the dedicated
-        [Reporter](https://doc.log10x.com/apps/reporter/) app instead.
-
-        **Effect:**
-        The generic event-output stream modules
-        ([forward](https://github.com/log-10x/modules/blob/main/pipelines/run/modules/output/event/forward/stream.yaml),
-        [unix](https://github.com/log-10x/modules/blob/main/pipelines/run/modules/output/event/unix/stream.yaml),
-        [socket](https://github.com/log-10x/modules/blob/main/pipelines/run/modules/output/event/socket/stream.yaml),
-        [stdout](https://github.com/log-10x/modules/blob/main/pipelines/run/modules/output/event/stdout/stream.yaml))
-        AND their `enabled` gate with `!TenXEnv.get("receiverReadOnly", false)`,
-        so when the flag is true the output stream is not constructed and the
-        log4j Fluency appender (where applicable) never tries to connect to the
-        forwarder's return socket.
-
-        Mutually compatible with `receiverOptimize` (encoding wouldn't reach the
-        forwarder anyway, so it is functionally a no-op when read-only is on).
-
-        **Usage (helm chart value, mode=readonly translates to this):**
-        ```yaml
-        receiver:
-          mode: readonly
+        **Usage:**
+        ```bash
+        tenx run @run/input/forwarder/fluentbit @apps/receiver receiverReadOnly true
         ```

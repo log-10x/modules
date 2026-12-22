@@ -39,8 +39,8 @@ module:
 
         The `optimized_size` metric holds the size of the compact events. With
         [compactFields](https://doc.log10x.com/run/transform/fields/) set,
-        `compact_events_summaryVolume` counts them, and its `compact_fields_whole`
-        tag gives the reason an event was written whole.
+        `compact_events_summaryVolume` is their count. Its `compact_fields_whole`
+        tag gives the reason when an event is written in its original form.
 
         **Usage:**
         ```bash
@@ -55,7 +55,8 @@ module:
       defValue: false
       doc: |
         Reads events and publishes the `all_events` and `emitted_events` metrics.
-        No event is written back to the forwarder, which keeps its own outputs.
+        No event is written back to the forwarder, so set the forwarder up as in the
+        [Reporter](https://doc.log10x.com/apps/reporter/run/) steps, with its own outputs.
 
         To run read-only in a separate process or pod, use the
         [Reporter](https://doc.log10x.com/apps/reporter/).

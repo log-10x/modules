@@ -2,14 +2,14 @@
 icon: material/play-circle-outline
 ---
 
-The Receiver runs beside your log forwarder on each host and applies one action per service to the lines over that service's cap. In read-only mode it leaves every line as is and publishes volume and cost metrics per [pattern](https://doc.log10x.com/run/initialize/message/), the set of lines one log statement writes.
+The Receiver runs beside your log forwarder on each host and gives each service one cap, applied to each of its [patterns](https://doc.log10x.com/run/initialize/message/) (the lines one log statement writes), and one action for the lines over it. Read-only mode leaves every line as is and publishes volume and cost per pattern.
 
 An AI agent can run this install through the [MCP server](https://doc.log10x.com/apps/mcp/).
 
 | Action | Lines over the cap |
 |--------|--------------------|
 | pass | Forwarded unchanged (default) |
-| sample | A set share is forwarded |
+| sample | Marked `sample` for the forwarder or destination to act on |
 | compact | Forwarded in a shorter form that expands at search time |
 | tier_down | Tagged for a cheaper storage tier, such as Datadog Flex, CloudWatch Infrequent Access or Azure Monitor Basic |
 | offload | Sent to your own S3 or S3-compatible bucket |
@@ -20,8 +20,6 @@ An AI agent can run this install through the [MCP server](https://doc.log10x.com
 Compact works on Splunk for events up to 256 KB, and on self-hosted Elasticsearch 8.17.0 and OpenSearch 2.19.0. Install the [Splunk](compact/splunk.md) app or the [Elasticsearch](compact/elasticsearch.md) plugin first. For other destinations, choose tier_down, offload or drop.
 
 ## :material-clipboard-play-outline: Setup Guide
-
-Steps that change a setting link to its file under [Config Files](#config-files).
 
 ???+ tenx-bootstrap "Step 1: Install"
 
@@ -34,21 +32,24 @@ Steps that change a setting link to its file under [Config Files](#config-files)
 
 ??? tenx-config "Step 2: Set Environment Variables"
 
-    Set these for Log10x and for the forwarder:
+    Set these in the environment of both Log10x and the forwarder:
 
     ```bash
     # Linux paths. Other systems: https://doc.log10x.com/install/paths/
     export TENX_MODULES=/opt/tenx-edge/lib/app/modules
     export TENX_CONFIG=/etc/tenx/config
 
-    # Unset, Log10x runs on the Free tier, up to 10 nodes.
+    # Skip on the Free tier, up to 10 nodes.
     # TENX_LICENSE_FILE takes a file path instead.
     export TENX_LICENSE_KEY="$(cat license.jwt)"
+
+    # Fluent Bit needs this to start, also in the Splunk UF and Datadog Agent tabs.
+    export CLUSTER_NAME=my-cluster
     ```
 
 ??? tenx-forwarderinputs "Step 3: Configure Your Forwarder"
 
-    The examples start a new event at each line that starts with a date. Set the pattern to match your logs.
+    For read-only mode, follow Step 3 of the [Reporter](https://doc.log10x.com/apps/reporter/run/) instead. Otherwise, match the multiline pattern to your events' first line.
 
     === ":simple-fluentd: Fluentd"
 
@@ -89,7 +90,6 @@ Steps that change a setting link to its file under [Config Files](#config-files)
         In the copy, set `Parsers_File`, and replace the `dummy` input and the `stdout` output:
 
         ```toml title="tenx-sidecar.conf"
-        # The recipe's filter reads CLUSTER_NAME, which must be set.
         [SERVICE]
             Parsers_File ${TENX_MODULES}/pipelines/run/modules/input/forwarder/fluentbit/conf/parsers_multiline.conf
 
@@ -98,7 +98,8 @@ Steps that change a setting link to its file under [Config Files](#config-files)
             Name             tail
             Path             /var/log/app.log
             Tag              app.logs
-            multiline.parser event_start    # defined in parsers_multiline.conf
+            # Defined in parsers_multiline.conf
+            multiline.parser event_start
 
         # Events return from Log10x with the tag prefix `tenx.`
         [OUTPUT]
@@ -163,7 +164,7 @@ Steps that change a setting link to its file under [Config Files](#config-files)
     === ":simple-opentelemetry: OTel Collector"
 
         ```bash
-        cp $TENX_MODULES/pipelines/run/modules/input/forwarder/otel-collector/conf/tenx-sidecar.yaml /etc/otelcol/
+        cp $TENX_MODULES/pipelines/run/modules/input/forwarder/otel-collector/conf/tenx-sidecar.yaml /etc/otelcol-contrib/
         mkdir -p /var/lib/otelcol/file_storage   # file positions and queue
         ```
 
@@ -202,11 +203,12 @@ Steps that change a setting link to its file under [Config Files](#config-files)
               timeout_ms: 1000
 
         # Keep `inputs: [tenx_out]` on your own sinks.
+        # Read-only mode: add only the `tenx_in` sink to your own config.
         ```
 
     === ":simple-splunk: Splunk UF"
 
-        Fluent Bit reads the application's logs, passes them through Log10x and writes them to a folder the forwarder monitors. Follow the Fluent-bit tab with this output:
+        Fluent Bit reads the application's logs, sends them to Log10x and writes the result to a folder the forwarder monitors. Follow the Fluent-bit tab with this output:
 
         ```toml title="tenx-sidecar.conf"
         # Create /var/log/processed first. The file is named after the tag.
@@ -228,20 +230,29 @@ Steps that change a setting link to its file under [Config Files](#config-files)
 
     === ":simple-datadog: Datadog Agent"
 
-        Set up Fluent Bit as in the Splunk UF tab, and point the Agent at the file it writes:
+        Follow the Fluent-bit tab with this output, and point the Agent at the file it writes:
+
+        ```toml title="tenx-sidecar.conf"
+        # Create /var/log/processed first. Each event is one JSON line.
+        [OUTPUT]
+            Name         file
+            Match        tenx.*
+            Path         /var/log/processed
+            Format       plain
+        ```
 
         ```yaml title="conf.d/tenx.d/conf.yaml"
         # Replaces the Agent's entry for /var/log/app.log.
         logs:
           - type: file
-            path: /var/log/processed/tenx.app.logs
+            path: /var/log/processed/tenx.app.*
             service: myapp
             source: myapp
         ```
 
 ??? tenx-symbols "Step 4: Symbol Library (optional)"
 
-    A [symbol library](https://doc.log10x.com/compile/link/#symbol-library) holds the message text found in source code, and Log10x ships a default one. Copy a library built from your own code to `$TENX_SYMBOLS_PATH`, or add its folder in the [symbol config](#symbols).
+    Log10x ships a default [symbol library](https://doc.log10x.com/compile/link/#symbol-library), the message text found in source code. To add one built from your own code, copy it to `$TENX_SYMBOLS_PATH` or add its folder in the [symbol config](#symbols).
 
 ??? tenx-initializers "Step 5: Enrichments (optional)"
 
@@ -259,23 +270,24 @@ Steps that change a setting link to its file under [Config Files](#config-files)
 
 ??? tenx-receivers "Step 7: Caps and Actions"
 
-    No cap is set by default, so every line passes until this step. To mute a single pattern until a date, use the [mute file](https://doc.log10x.com/run/receive/rate/#protection-list).
+    Set a cap and an action per service. With no cap set, every line is forwarded.
 
     === ":material-percent: Caps and Actions"
 
         ```bash
         mkdir -p $TENX_CONFIG/data/caps
 
-        # Bytes per pattern in each 4-minute window.
+        # Bytes each pattern may send per node in a 4-minute window.
         # A service is a Kubernetes container name; `*` covers all others.
+        # Outside Kubernetes, only the `*` row applies.
         cat > $TENX_CONFIG/data/caps/caps.csv <<'EOF'
         container,cap
         checkout,20971520
         *,10485760
         EOF
 
-        # Over the cap, each pattern still passes 5 lines and up to 50 more ERROR,
-        # CRITICAL or FATAL lines per window. The rest take the service's action.
+        # Each pattern always sends its first 5 lines per window, and up to 50 more
+        # if they are ERROR, CRITICAL or FATAL. Other lines over the cap take the action.
         cat > $TENX_CONFIG/data/caps/actions.csv <<'EOF'
         container,action
         checkout,offload
@@ -285,14 +297,18 @@ Steps that change a setting link to its file under [Config Files](#config-files)
         export CAP_LOOKUP_FILE=$TENX_CONFIG/data/caps/caps.csv
         export ACTION_LOOKUP_FILE=$TENX_CONFIG/data/caps/actions.csv
 
-        # compact, tier_down and offload take `outputSoftDrop true` at the end of the
-        # run command in Step 9. Each record then carries its action in `routeState`:
-        # route offload, tier_down and drop on that field in the forwarder.
+        # For any action except pass and drop, end the `tenx run` command in Step 9
+        # with `outputSoftDrop true`. All lines then return, those over the cap with
+        # their action in the `routeState` field. In the forwarder, send `offload` to
+        # your bucket and `tier_down` to the cheaper tier, and discard `drop`.
+        # The MCP server can write these routes.
+
+        # To mute one pattern: https://doc.log10x.com/run/receive/rate/#protection-list
         ```
 
     === ":material-eye-outline: Read-only"
 
-        Skip the caps and add `receiverReadOnly true` to the end of the run command in Step 9. The forwarder keeps its own outputs, as in the [Reporter](https://doc.log10x.com/apps/reporter/run/) setup.
+        Skip the caps. In Step 9, replace `groupJoinLines false` with `receiverReadOnly true` and start the forwarder with the config from Step 3.
 
 <span id="pair-with-retriever"></span>
 ??? tenx-integration "Step 8: Pair with Retriever (optional)"
@@ -303,9 +319,14 @@ Steps that change a setting link to its file under [Config Files](#config-files)
 
         ```toml title="tenx-sidecar.conf"
         # Add beside the `forward` output, also on Splunk UF and Datadog Agent hosts.
+        [FILTER]
+            Name            rewrite_tag
+            Match           app.*
+            Rule            $log .+ s3.$TAG true
+
         [OUTPUT]
             Name            s3
-            Match           app.*
+            Match           s3.*
             bucket          your-archive-bucket
             region          us-east-1
             total_file_size 50M
@@ -360,14 +381,14 @@ Steps that change a setting link to its file under [Config Files](#config-files)
             bucket => "your-archive-bucket"
             region => "us-east-1"
             size_file => 52428800
-            time_file => 60
+            time_file => 60   # minutes
           }
         }
         ```
 
 ??? tenx-mainconfig "Step 9: Run"
 
-    Start the processes in the order shown, each as its own service. `groupJoinLines false` keeps each forwarder record as one event.
+    Run the commands in the order shown, with any argument Step 7 adds.
 
     === ":simple-fluentd: Fluentd"
 
@@ -389,7 +410,7 @@ Steps that change a setting link to its file under [Config Files](#config-files)
         $ filebeat -c my-filebeat.yml -e 2>&1 | tenx run @run/input/forwarder/filebeat @apps/receiver groupJoinLines false
         ```
 
-        ```console title="Windows"
+        ```console title="Windows (cmd)"
         $ filebeat -c my-filebeat.yml -e 2>&1 | "c:\program files\tenx-edge\tenx" run @run/input/forwarder/filebeat @apps/receiver groupJoinLines false
         ```
 
@@ -404,7 +425,7 @@ Steps that change a setting link to its file under [Config Files](#config-files)
 
         ```bash
         tenx run @run/input/forwarder/otel-collector @apps/receiver groupJoinLines false
-        otelcol-contrib --config=/etc/otelcol/tenx-sidecar.yaml --feature-gates=stanza.synchronousLogEmitter
+        otelcol-contrib --config=/etc/otelcol-contrib/tenx-sidecar.yaml --feature-gates=stanza.synchronousLogEmitter
         ```
 
     === ":simple-vector: Vector"
@@ -454,7 +475,7 @@ Steps that change a setting link to its file under [Config Files](#config-files)
     === ":simple-linux: Linux"
 
         ```bash
-        # Script
+        # Run one. Script:
         sudo rm -rf /opt/tenx-edge /etc/tenx /etc/profile.d/tenx.sh
 
         # DEB

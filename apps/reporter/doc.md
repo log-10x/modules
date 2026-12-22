@@ -8,8 +8,6 @@ An AI agent can run this install through the [MCP server](https://doc.log10x.com
 
 ## :material-clipboard-play-outline: Setup Guide
 
-Steps that change a setting link to its file under [Config Files](#config-files).
-
 ???+ tenx-bootstrap "Step 1: Install"
 
     Install Log10x on the host that runs your log forwarder:
@@ -17,25 +15,31 @@ Steps that change a setting link to its file under [Config Files](#config-files)
     - :simple-linux: [Script](https://doc.log10x.com/install/singleline/ "curl https://raw.githubusercontent.com/log-10x/pipeline-releases/main/install.sh | bash -s -- --flavor runtime"){data-copy="curl https://raw.githubusercontent.com/log-10x/pipeline-releases/main/install.sh | bash -s -- --flavor runtime"} | [DEB](https://doc.log10x.com/install/linux/#ubuntu-debian) | [RPM](https://doc.log10x.com/install/linux/#red-hat-centos-7)
     - :simple-macos: [Homebrew](https://doc.log10x.com/install/macos/ "brew install log-10x/tap/log10x"){data-copy="brew install log-10x/tap/log10x"}
     - :material-microsoft-windows: [PowerShell script](https://doc.log10x.com/install/win/)
-    - :simple-docker: [Docker image](https://doc.log10x.com/install/docker/)
+    - :simple-docker: [Docker image](https://doc.log10x.com/install/docker/): pass the `tenx run` arguments of Step 7 to `docker run --network host`
 
 ??? tenx-config "Step 2: Set Environment Variables"
 
-    Set these for Log10x and for the forwarder:
+    Set these in the environment of both Log10x and the forwarder:
 
     ```bash
     # Linux paths. Other systems: https://doc.log10x.com/install/paths/
     export TENX_MODULES=/opt/tenx-edge/lib/app/modules
     export TENX_CONFIG=/etc/tenx/config
 
-    # Unset, Log10x runs on the Free tier, up to 10 nodes.
+    # Skip on the Free tier, up to 10 nodes.
     # TENX_LICENSE_FILE takes a file path instead.
     export TENX_LICENSE_KEY="$(cat license.jwt)"
+
+    # Ports the Reporter listens on. To change one, set it here and in Step 3.
+    export TENX_FORWARD_INPUT_SOCKET=24224
+    export TENX_LOGSTASH_INPUT_PORT=5044
+    export TENX_OTEL_COLLECTOR_INPUT_PORT=4317
+    export PROMETHEUS_SCRAPE_PORT=9100
     ```
 
 ??? tenx-forwarderinputs "Step 3: Configure Your Forwarder"
 
-    Add an output that sends the Reporter a copy of each event. The existing outputs stay as they are.
+    Send the Reporter a copy of each event:
 
     === ":simple-fluentd: Fluentd"
 
@@ -88,9 +92,10 @@ Steps that change a setting link to its file under [Config Files](#config-files)
         - pipeline.id: destinations
           path.config: "/etc/logstash/conf.d/destinations.conf"
         - pipeline.id: tenx-report
-          # Keeps the copies on disk while the Reporter is stopped, up to
-          # queue.max_bytes (1024mb by default). Logstash waits when it is full.
+          # Keeps the copies on disk while the Reporter is stopped. A full queue
+          # also stops your destinations, so size it for the longest stop.
           queue.type: persisted
+          queue.max_bytes: 1024mb
           path.config: "/etc/logstash/conf.d/tenx-report.conf"
         ```
 
@@ -126,16 +131,14 @@ Steps that change a setting link to its file under [Config Files](#config-files)
             endpoint: 127.0.0.1:4317
             tls:
               insecure: true
-            # The Reporter answers once it has processed the request.
             timeout: 30s
-            # Requests of at most 2 MiB
             sending_queue:
               enabled: true
               batch:
                 flush_timeout: 1s
                 sizer: bytes
                 min_size: 1048576
-                max_size: 2097152
+                max_size: 2097152   # 2 MiB
 
         service:
           pipelines:
@@ -146,32 +149,58 @@ Steps that change a setting link to its file under [Config Files](#config-files)
 
     === ":simple-splunk: Splunk UF"
 
-        Fluent Bit reads the same log files as the forwarder and sends the Reporter a copy:
+        Fluent Bit reads the application's logs, sends the Reporter a copy and writes them to a folder the forwarder monitors:
 
         ```toml title="tenx-report.conf"
+        # Create /var/log/processed first.
         [SERVICE]
             Flush        1
             Log_Level    info
+            storage.path /var/log/app/flb-storage
 
         [INPUT]
             Name         tail
             Path         /var/log/app/*.log
             Tag          app.logs
+            storage.type filesystem
 
         [OUTPUT]
             Name         forward
             Match        app.*
             Host         127.0.0.1
             Port         24224
+
+        [OUTPUT]
+            Name         file
+            Match        *
+            Path         /var/log/processed
+            Format       template
+            Template     {log}
+        ```
+
+        ```ini title="inputs.conf"
+        # Replaces the monitor of /var/log/app.
+        [monitor:///var/log/processed]
+        index = main
+        sourcetype = app_logs
         ```
 
     === ":simple-datadog: Datadog Agent"
 
-        Use the `tenx-report.conf` of the Splunk UF tab, with `Path` set to the files the Agent reads.
+        Use the `tenx-report.conf` of the Splunk UF tab, and point the Agent at the folder it writes:
+
+        ```yaml title="conf.d/tenx.d/conf.yaml"
+        # Replaces the Agent's entry for /var/log/app.
+        logs:
+          - type: file
+            path: /var/log/processed/*
+            service: myapp
+            source: myapp
+        ```
 
 ??? tenx-symbols "Step 4: Symbol Library (optional)"
 
-    A [symbol library](https://doc.log10x.com/compile/link/#symbol-library) holds the message text found in source code, and Log10x ships a default one. Copy a library built from your own code to `$TENX_SYMBOLS_PATH`, or add its folder in the [symbol config](#symbols).
+    Log10x ships a default [symbol library](https://doc.log10x.com/compile/link/#symbol-library), the message text found in source code. To add one built from your own code, copy it to `$TENX_SYMBOLS_PATH` or add its folder in the [symbol config](#symbols).
 
 ??? tenx-initializers "Step 5: Enrichments (optional)"
 
@@ -189,7 +218,7 @@ Steps that change a setting link to its file under [Config Files](#config-files)
 
 ??? tenx-mainconfig "Step 7: Run"
 
-    Start the processes in the order shown, each as its own service.
+    Run the commands in the order shown.
 
     === ":simple-fluentd: Fluentd"
 
@@ -207,13 +236,13 @@ Steps that change a setting link to its file under [Config Files](#config-files)
 
     === ":simple-beats: Filebeat"
 
-        Filebeat stops when the Reporter stops, and resumes from the same position at the next start.
-
         ```console title="Nix/OSX"
+        # Filebeat stops with the Reporter and resumes from the same position.
         $ filebeat -c my-filebeat.yml -e 2>&1 | tenx run @run/input/forwarder/filebeat @apps/reporter
         ```
 
-        ```console title="Windows"
+        ```console title="Windows (cmd)"
+        # Filebeat stops with the Reporter and resumes from the same position.
         $ filebeat -c my-filebeat.yml -e 2>&1 | "c:\program files\tenx-edge\tenx" run @run/input/forwarder/filebeat @apps/reporter
         ```
 
@@ -236,6 +265,7 @@ Steps that change a setting link to its file under [Config Files](#config-files)
         ```bash
         tenx run @apps/reporter
         fluent-bit -c tenx-report.conf
+        splunk restart
         ```
 
     === ":simple-datadog: Datadog Agent"
@@ -243,6 +273,7 @@ Steps that change a setting link to its file under [Config Files](#config-files)
         ```bash
         tenx run @apps/reporter
         fluent-bit -c tenx-report.conf
+        sudo systemctl restart datadog-agent
         ```
 
 ??? tenx-checklist "Step 8: Verify"
@@ -253,12 +284,12 @@ Steps that change a setting link to its file under [Config Files](#config-files)
     grep -i error /var/log/tenx/tenx.log
 
     # With the Prometheus scrape output of Step 6
-    curl -s http://localhost:9100/metrics | grep "^all_events_summaryBytes_total"
+    curl -s http://localhost:9100/metrics | grep "^emitted_events_summaryBytes_total"
     ```
 
 ??? tenx-delete "Step 9: Teardown"
 
-    Remove the output added in Step 3, then uninstall Log10x:
+    Restore the forwarder's own configuration, then uninstall Log10x:
 
     === ":simple-macos: Homebrew"
 
@@ -269,7 +300,7 @@ Steps that change a setting link to its file under [Config Files](#config-files)
     === ":simple-linux: Linux"
 
         ```bash
-        # Script
+        # Run one. Script:
         sudo rm -rf /opt/tenx-edge /etc/tenx /etc/profile.d/tenx.sh
 
         # DEB

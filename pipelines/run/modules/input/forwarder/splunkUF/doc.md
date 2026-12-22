@@ -57,9 +57,11 @@ This module suits Linux hosts where the Splunk Universal Forwarder reads log fil
 
     | File | Purpose |
     |------|---------|
-    | `bin/tenx_pipe.sh` | The modular input the forwarder starts. It runs Fluent Bit and stops it when the forwarder stops the input |
+    | `bin/tenx_pipe.sh` | The modular input the forwarder starts. It runs Fluent Bit, passes the events to the forwarder while an indexer is connected, and stops Fluent Bit when the forwarder stops the input |
     | `bin/tenx_pipe.awk` | Checks each stanza and writes the Fluent Bit configuration |
     | `bin/tenx_pipe.lua` | Turns each record the Receiver returns into an event of the XML stream |
+    | `bin/tenx_gate.awk` | Tells from the host's connection table whether the forwarder has a working connection to an indexer |
+    | `bin/tenx_send.awk` | Copies whole events to the forwarder |
     | `default/inputs.conf` | Default settings and the template stanza, disabled until enabled in `local` |
     | `README/inputs.conf.spec` | The settings of a stanza |
 
@@ -195,7 +197,7 @@ This module suits Linux hosts where the Splunk Universal Forwarder reads log fil
     | `start` | `end` or `head`: where the stanza's first start reads the files that already exist. Default `end` |
     | `host` | The host of each event. Default: the forwarder's host name |
 
-    The add-on gives each event the sourcetype `tenx_encoded`, the sourcetype the app expands. The template stanza sends the template records of every Receiver to `tenx_dml`, from which the app fills its KV Store. It also holds `buffer_limit`, `port` and `fluentbit`, set out in `README/inputs.conf.spec`.
+    The add-on gives each event the sourcetype `tenx_encoded`, the sourcetype the app expands. The template stanza sends the template records of every Receiver to `tenx_dml`, from which the app fills its KV Store. It also holds `buffer_limit`, `replay`, `port` and `fluentbit`, set out in `README/inputs.conf.spec`.
 
     Restart the forwarder, or let the deployment server push the app. One process serves every stanza. Fluent Bit keeps its position in each file and its buffer in the input's checkpoint folder, the folder splunkd keeps for its state, `$SPLUNK_HOME/var/lib/splunk/modinputs/tenx_pipe`.
 
@@ -207,7 +209,7 @@ This module suits Linux hosts where the Splunk Universal Forwarder reads log fil
 
     **Characters.** Control characters arrive as they are in the file. Bytes that are not valid UTF-8, and NUL, arrive as `\xHH` text, as the forwarder's file monitor writes them.
 
-    **Buffer.** While a Receiver or the forwarder is down, Fluent Bit keeps the lines in its buffer on disk, up to `buffer_limit` (default `1G`) for each source and for the records on their way to the forwarder. When a buffer reaches its limit, Fluent Bit drops its oldest records and logs each dropped chunk with `evicted from output queue`.
+    **Buffer.** While a Receiver is down, Fluent Bit keeps the lines in its buffer on disk, up to `buffer_limit` (default `1G`) for each source. When a buffer reaches its limit, Fluent Bit drops its oldest records and logs each dropped chunk with `evicted from output queue`. While no indexer is connected, the compact events wait in a spool in the checkpoint folder, up to the same limit. A full spool drops its oldest events, and the add-on logs `dropped the oldest <n> bytes of the spool`.
 
     **Invalid stanzas.** A stanza with an invalid setting is skipped, and the others run. The input stops only when no source stanza is valid or the template stanza is missing.
 
@@ -223,7 +225,7 @@ This module suits Linux hosts where the Splunk Universal Forwarder reads log fil
 
 ??? tenx-recovery "Restarts and outages"
 
-    After a forwarder restart, Fluent Bit starts with the forwarder and reads on from its saved position in each file, so lines written while the forwarder was stopped are read then. Fluent Bit stops as soon as splunkd logs that it is shutting down, and at once when splunkd is killed. The records it had not yet written to the forwarder are sent at the next start. With the indexers reachable, a restart loses no line and indexes none twice. While the indexers are unreachable, the forwarder keeps the events it takes in memory, and a restart before the indexers are back loses them, with or without `useACK`.
+    After a forwarder restart, Fluent Bit starts with the forwarder and reads on from its saved position in each file, so lines written while the forwarder was stopped are read then. Fluent Bit stops as soon as splunkd logs that it is shutting down, and at once when splunkd is killed. The records it had not yet written to the forwarder are sent at the next start. With the indexers reachable, a restart loses no line and indexes none twice. While the indexers are unreachable, the add-on holds the events on disk. If the forwarder restarts before they are back, the add-on sends the events of the last seconds before the outage again (`replay`, 5 seconds by default), so none is lost and some of those are indexed twice.
 
     While a Receiver is stopped, Fluent Bit keeps the lines in its buffer and sends them on its retry schedule once the Receiver is back. The wait between tries grows, so their compact events can arrive minutes after the Receiver is back.
 

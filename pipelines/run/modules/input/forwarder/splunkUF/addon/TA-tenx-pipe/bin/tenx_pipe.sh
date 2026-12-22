@@ -106,6 +106,7 @@ unset LD_LIBRARY_PATH OPENSSL_CONF OPENSSL_MODULES SSL_CERT_FILE LDAPCONF
 #   sent                "<uptime> <piece> <offset>" after each copy
 #   closed              "<splunkd> <piece> <offset>": the connection is down, and a new splunkd
 #                       starts from this place, $REPLAY seconds before it was seen to be down
+#   indexers, down      the indexer addresses, and the state of tenx_gate.awk
 LOGS="${SPLUNK_HOME:-$BIN/../../../..}/var/log/splunk"
 SPOOL="$CKPT/spool"
 mkdir -p "$SPOOL" || exit 1
@@ -187,7 +188,9 @@ known() {
 	mv "$SPOOL/indexers.new" "$SPOOL/indexers"
 }
 gate() {
-	G=$(cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | awk -f "$BIN/tenx_gate.awk" "$SPOOL/indexers" -)
+	G=$(cat /proc/net/tcp /proc/net/tcp6 2>/dev/null |
+		awk -v state="$SPOOL/down.new" -f "$BIN/tenx_gate.awk" "$SPOOL/indexers" "$SPOOL/down" -)
+	mv "$SPOOL/down.new" "$SPOOL/down"
 	if [ "$G" = closed ] || [ ! -s "$SPOOL/indexers" ]; then
 		[ $((LOOP % 4)) = 0 ] && known
 		# splunkd sets up its output in its first seconds.
@@ -195,7 +198,7 @@ gate() {
 	fi
 	if [ "$G" = closed ]; then
 		[ -e "$SPOOL/closed" ] || { uptime; echo "$RUN $(mark $((NOW - REPLAY)))" > "$SPOOL/closed"; }
-	else
+	elif [ "$G" = open ] && [ -z "$STOP" ]; then
 		rm -f "$SPOOL/closed"
 	fi
 }
@@ -248,7 +251,7 @@ tidy() {
 	fi
 }
 
-DROP=0; LOOP=0; : > "$SPOOL/indexers"
+DROP=0; LOOP=0; : > "$SPOOL/indexers"; : > "$SPOOL/down"
 # splunkd's process runner can outlive splunkd for a few seconds, so the script also watches
 # splunkd itself.
 while [ -z "$STOP" ] && kill -0 "$FB" 2>/dev/null; do

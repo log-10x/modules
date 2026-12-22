@@ -114,7 +114,7 @@ trap stop TERM INT HUP
 # writes from then on. It logs the shutdown first, so that line stops Fluent Bit.
 LOGS="${SPLUNK_HOME:-$BIN/../../../..}/var/log/splunk"
 tail --pid=$$ -q -n 0 -F "$LOGS/splunkd.log" "$LOGS/splunkd_stderr.log" 2>/dev/null | {
-	grep -q -m 1 -E '(Shutdown +\[.*\] - Shutting down splunkd|^[-0-9]+ [^ ]+ [-+0-9]+ Interrupt signal received)' && kill -TERM $$
+	grep -q -m 1 -E '^[-0-9]+ [0-9:.]+ [-+0-9]+ ([A-Z]+ +Shutdown +\[[0-9]+ Shutdown\] - Shutting down splunkd|Interrupt signal received)' && kill -TERM $$
 } >/dev/null &
 
 # splunkd's process runner can outlive splunkd for a few seconds, so the script also watches

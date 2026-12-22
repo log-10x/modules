@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -151,7 +151,7 @@ test("the Receiver's connection notice is dropped without a message", { skip: !l
 
 // Starts the input with a stand-in for Fluent Bit, writes `line` to a splunkd log and returns
 // how the input ended: whether it exited within five seconds, and whether the stand-in did.
-async function endsOn(logFile, line) {
+async function endsOn(logFile, line, rotate = false) {
   const home = mkdtempSync(join(tmpdir(), 'tenx-home-'));
   const logs = join(home, 'var', 'log', 'splunk');
   const ckpt = join(home, 'ckpt');
@@ -170,6 +170,11 @@ async function endsOn(logFile, line) {
   for (let i = 0; i < 50 && !existsSync(pidfile); i++) await wait(100);
   await wait(1000);
   const fb = Number(readFileSync(pidfile, 'utf8'));
+  if (rotate) {
+    renameSync(join(logs, logFile), join(logs, logFile + '.1'));
+    writeFileSync(join(logs, logFile), 'first line of the new file\n');
+    await wait(1500);
+  }
   appendFileSync(join(logs, logFile), line + '\n');
   const ended = await Promise.race([exited, wait(5000)]);
   child.kill('SIGTERM');
@@ -189,8 +194,17 @@ test('Fluent Bit stops when splunkd logs its shutdown', { skip: !linux }, async 
   { ended: true, fluentBitLeft: false });
 });
 
-test('Fluent Bit goes on through other lines of splunkd.log', { skip: !linux }, async () => {
+test('the shutdown line is seen after splunkd.log is rotated', { skip: !linux }, async () => {
   assert.deepEqual(await endsOn('splunkd.log',
-    '12-22-2026 02:16:15.831 +0000 INFO  TailReader [6012 tailreader0] - Shutting down splunkd'),
-  { ended: false, fluentBitLeft: false });
+    '12-22-2026 02:16:15.831 +0000 INFO  Shutdown [6012 Shutdown] - Shutting down splunkd', true),
+  { ended: true, fluentBitLeft: false });
+});
+
+test('Fluent Bit goes on through lines that quote the shutdown line', { skip: !linux }, async () => {
+  const shutdown = '12-22-2026 02:16:15.831 +0000 INFO  Shutdown [6012 Shutdown] - Shutting down splunkd';
+  assert.deepEqual(await endsOn('splunkd.log', [
+    '12-22-2026 02:16:15.831 +0000 INFO  TailReader [6012 tailreader0] - Shutting down splunkd',
+    `12-22-2026 02:16:15.831 +0000 ERROR ExecProcessor [4603 ExecProcessor] - message from "a.sh" ${shutdown}`,
+    '12-22-2026 02:16:15.831 +0000 ERROR ExecProcessor [4603 ExecProcessor] - message from "a.sh" Interrupt signal received',
+  ].join('\n')), { ended: false, fluentBitLeft: false });
 });

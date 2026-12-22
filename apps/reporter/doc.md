@@ -10,7 +10,7 @@ An AI agent can run this install through the [MCP server](https://doc.log10x.com
 
 ???+ tenx-bootstrap "Step 1: Install"
 
-    Install Log10x on the host that runs your log forwarder:
+    Install Log10x on your log forwarder's host:
 
     - :simple-linux: [Script](https://doc.log10x.com/install/singleline/ "curl https://raw.githubusercontent.com/log-10x/pipeline-releases/main/install.sh | bash -s -- --flavor runtime"){data-copy="curl https://raw.githubusercontent.com/log-10x/pipeline-releases/main/install.sh | bash -s -- --flavor runtime"} | [DEB](https://doc.log10x.com/install/linux/#ubuntu-debian) | [RPM](https://doc.log10x.com/install/linux/#red-hat-centos-7)
     - :simple-macos: [Homebrew](https://doc.log10x.com/install/macos/ "brew install log-10x/tap/log10x"){data-copy="brew install log-10x/tap/log10x"}
@@ -30,11 +30,11 @@ An AI agent can run this install through the [MCP server](https://doc.log10x.com
     # TENX_LICENSE_FILE takes a file path instead.
     export TENX_LICENSE_KEY="$(cat license.jwt)"
 
-    # Ports the Reporter listens on. To change one, set it here and in Step 3.
+    # Ports the Reporter listens on. Change one everywhere this page uses it.
     export TENX_FORWARD_INPUT_SOCKET=24224
     export TENX_LOGSTASH_INPUT_PORT=5044
     export TENX_OTEL_COLLECTOR_INPUT_PORT=4317
-    export PROMETHEUS_SCRAPE_PORT=9100
+    export PROMETHEUS_SCRAPE_PORT=9100   # also node_exporter's default
     ```
 
 ??? tenx-forwarderinputs "Step 3: Configure Your Forwarder"
@@ -47,7 +47,7 @@ An AI agent can run this install through the [MCP server](https://doc.log10x.com
         <match my_logs>
           @type copy
           <store>
-            # Your existing output goes here.
+            # Your output goes here.
             @type stdout
           </store>
           <store>
@@ -100,7 +100,7 @@ An AI agent can run this install through the [MCP server](https://doc.log10x.com
         ```
 
         ```ruby title="ingest.conf"
-        # Your existing inputs and filters stay here.
+        # Your inputs and filters stay here.
         output {
           pipeline { send_to => ["destinations"] }
           pipeline { send_to => ["tenx-report"] }
@@ -109,7 +109,7 @@ An AI agent can run this install through the [MCP server](https://doc.log10x.com
 
         ```ruby title="destinations.conf"
         input { pipeline { address => "destinations" } }
-        # Your existing outputs move here.
+        # Your outputs move here.
         ```
 
         ```ruby title="tenx-report.conf"
@@ -161,6 +161,7 @@ An AI agent can run this install through the [MCP server](https://doc.log10x.com
         [INPUT]
             Name         tail
             Path         /var/log/app/*.log
+            DB           /var/log/app/app.log.db
             Tag          app.logs
             storage.type filesystem
 
@@ -200,11 +201,11 @@ An AI agent can run this install through the [MCP server](https://doc.log10x.com
 
 ??? tenx-symbols "Step 4: Symbol Library (optional)"
 
-    Log10x ships a default [symbol library](https://doc.log10x.com/compile/link/#symbol-library), the message text found in source code. To add one built from your own code, copy it to `$TENX_SYMBOLS_PATH` or add its folder in the [symbol config](#symbols).
+    Log10x ships a default [symbol library](https://doc.log10x.com/compile/link/#symbol-library), the message text found in source code. To add your own, copy it to `$TENX_SYMBOLS_PATH` or add its folder in the [symbol config](#symbols).
 
 ??? tenx-initializers "Step 5: Enrichments (optional)"
 
-    Severity, HTTP code and Kubernetes fields are on by default. Uncomment `geoIP` in the [app config](#mainconfig) to add it, and edit each enrichment under [initializers](#initializers).
+    Severity, HTTP code and Kubernetes fields are on by default. Uncomment `geoIP` in the [app config](#mainconfig), and edit each enrichment under [initializers](#initializers).
 
 ??? tenx-metricoutputs "Step 6: Metrics Output"
 
@@ -218,7 +219,7 @@ An AI agent can run this install through the [MCP server](https://doc.log10x.com
 
 ??? tenx-mainconfig "Step 7: Run"
 
-    Run the commands in the order shown.
+    Run each command in its own terminal, in this order.
 
     === ":simple-fluentd: Fluentd"
 
@@ -278,18 +279,18 @@ An AI agent can run this install through the [MCP server](https://doc.log10x.com
 
 ??? tenx-checklist "Step 8: Verify"
 
-    Check that the [log file](https://doc.log10x.com/manage/logging/) shows no errors and that events are counted:
+    Check the [log file](https://doc.log10x.com/manage/logging/) for errors, and that events are counted:
 
     ```bash
     grep -i error /var/log/tenx/tenx.log
 
-    # With the Prometheus scrape output of Step 6
+    # With the Prometheus scrape of Step 6
     curl -s http://localhost:9100/metrics | grep "^emitted_events_summaryBytes_total"
     ```
 
 ??? tenx-delete "Step 9: Teardown"
 
-    Restore the forwarder's own configuration, then uninstall Log10x:
+    Restore the forwarder's configuration, then uninstall Log10x:
 
     === ":simple-macos: Homebrew"
 
@@ -300,13 +301,13 @@ An AI agent can run this install through the [MCP server](https://doc.log10x.com
     === ":simple-linux: Linux"
 
         ```bash
-        # Run one. Script:
+        # Script install
         sudo rm -rf /opt/tenx-edge /etc/tenx /etc/profile.d/tenx.sh
 
-        # DEB
+        # DEB install
         sudo apt-get remove tenx-edge
 
-        # RPM
+        # RPM install
         sudo yum remove tenx-edge
         ```
 

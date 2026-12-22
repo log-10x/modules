@@ -2,7 +2,7 @@
 icon: material/play-circle-outline
 ---
 
-The Receiver runs beside your log forwarder on each host and gives each service one cap, applied to each of its [patterns](https://doc.log10x.com/run/initialize/message/) (the lines one log statement writes), and one action for the lines over it. Read-only mode leaves every line as is and publishes volume and cost per pattern.
+The Receiver runs beside your log forwarder on each host and caps the volume of each [pattern](https://doc.log10x.com/run/initialize/message/), the set of lines one log statement writes. Each service sets the cap for its patterns and the action for lines over it.
 
 An AI agent can run this install through the [MCP server](https://doc.log10x.com/apps/mcp/).
 
@@ -15,6 +15,8 @@ An AI agent can run this install through the [MCP server](https://doc.log10x.com
 | offload | Sent to your own S3 or S3-compatible bucket |
 | drop | Removed |
 
+Read-only mode leaves every line as is and publishes volume and cost per pattern.
+
 <h3 id="compact">Compact action</h3>
 
 Compact works on Splunk for events up to 256 KB, and on self-hosted Elasticsearch 8.17.0 and OpenSearch 2.19.0. Install the [Splunk](compact/splunk.md) app or the [Elasticsearch](compact/elasticsearch.md) plugin first. For other destinations, choose tier_down, offload or drop.
@@ -23,7 +25,7 @@ Compact works on Splunk for events up to 256 KB, and on self-hosted Elasticsearc
 
 ???+ tenx-bootstrap "Step 1: Install"
 
-    Install Log10x on the host that runs your log forwarder:
+    Install Log10x on your log forwarder's host:
 
     - :simple-linux: [Script](https://doc.log10x.com/install/singleline/ "curl https://raw.githubusercontent.com/log-10x/pipeline-releases/main/install.sh | bash -s -- --flavor runtime"){data-copy="curl https://raw.githubusercontent.com/log-10x/pipeline-releases/main/install.sh | bash -s -- --flavor runtime"} | [DEB](https://doc.log10x.com/install/linux/#ubuntu-debian) | [RPM](https://doc.log10x.com/install/linux/#red-hat-centos-7)
     - :simple-macos: [Homebrew](https://doc.log10x.com/install/macos/ "brew install log-10x/tap/log10x"){data-copy="brew install log-10x/tap/log10x"}
@@ -49,7 +51,7 @@ Compact works on Splunk for events up to 256 KB, and on self-hosted Elasticsearc
 
 ??? tenx-forwarderinputs "Step 3: Configure Your Forwarder"
 
-    For read-only mode, follow Step 3 of the [Reporter](https://doc.log10x.com/apps/reporter/run/) instead. Otherwise, match the multiline pattern to your events' first line.
+    For read-only mode, follow Step 3 of the [Reporter](https://doc.log10x.com/apps/reporter/run/), or the Vector tab here. Otherwise, match your tab's multiline pattern to your events' first line.
 
     === ":simple-fluentd: Fluentd"
 
@@ -97,8 +99,8 @@ Compact works on Splunk for events up to 256 KB, and on self-hosted Elasticsearc
         [INPUT]
             Name             tail
             Path             /var/log/app.log
+            DB               /var/log/app.log.db
             Tag              app.logs
-            # Defined in parsers_multiline.conf
             multiline.parser event_start
 
         # Events return from Log10x with the tag prefix `tenx.`
@@ -203,14 +205,16 @@ Compact works on Splunk for events up to 256 KB, and on self-hosted Elasticsearc
               timeout_ms: 1000
 
         # Keep `inputs: [tenx_out]` on your own sinks.
-        # Read-only mode: add only the `tenx_in` sink to your own config.
+        # Read-only mode: add only `ingest`, fed by your source, and `tenx_in`
+        # to your own config.
         ```
 
     === ":simple-splunk: Splunk UF"
 
-        Fluent Bit reads the application's logs, sends them to Log10x and writes the result to a folder the forwarder monitors. Follow the Fluent-bit tab with this output:
+        Follow the Fluent-bit tab with this output, and monitor the file it writes:
 
         ```toml title="tenx-sidecar.conf"
+        # Fluent Bit reads the application's logs in place of the forwarder.
         # Create /var/log/processed first. The file is named after the tag.
         [OUTPUT]
             Name         file
@@ -230,7 +234,7 @@ Compact works on Splunk for events up to 256 KB, and on self-hosted Elasticsearc
 
     === ":simple-datadog: Datadog Agent"
 
-        Follow the Fluent-bit tab with this output, and point the Agent at the file it writes:
+        Follow the Fluent-bit tab with this output, and point the Agent at its file:
 
         ```toml title="tenx-sidecar.conf"
         # Create /var/log/processed first. Each event is one JSON line.
@@ -252,11 +256,11 @@ Compact works on Splunk for events up to 256 KB, and on self-hosted Elasticsearc
 
 ??? tenx-symbols "Step 4: Symbol Library (optional)"
 
-    Log10x ships a default [symbol library](https://doc.log10x.com/compile/link/#symbol-library), the message text found in source code. To add one built from your own code, copy it to `$TENX_SYMBOLS_PATH` or add its folder in the [symbol config](#symbols).
+    Log10x ships a default [symbol library](https://doc.log10x.com/compile/link/#symbol-library), the message text found in source code. To add your own, copy it to `$TENX_SYMBOLS_PATH` or add its folder in the [symbol config](#symbols).
 
 ??? tenx-initializers "Step 5: Enrichments (optional)"
 
-    Severity, HTTP code and Kubernetes fields are on by default. Uncomment `geoIP` in the [app config](#mainconfig) to add it, and edit each enrichment under [initializers](#initializers).
+    Severity, HTTP code and Kubernetes fields are on by default. Uncomment `geoIP` in the [app config](#mainconfig), and edit each enrichment under [initializers](#initializers).
 
 ??? tenx-metricoutputs "Step 6: Metrics Output"
 
@@ -270,14 +274,13 @@ Compact works on Splunk for events up to 256 KB, and on self-hosted Elasticsearc
 
 ??? tenx-receivers "Step 7: Caps and Actions"
 
-    Set a cap and an action per service. With no cap set, every line is forwarded.
-
-    === ":material-percent: Caps and Actions"
+    === ":material-percent: Capped"
 
         ```bash
         mkdir -p $TENX_CONFIG/data/caps
 
         # Bytes each pattern may send per node in a 4-minute window.
+        # With no cap set, every line is forwarded.
         # A service is a Kubernetes container name; `*` covers all others.
         # Outside Kubernetes, only the `*` row applies.
         cat > $TENX_CONFIG/data/caps/caps.csv <<'EOF'
@@ -290,30 +293,28 @@ Compact works on Splunk for events up to 256 KB, and on self-hosted Elasticsearc
         # if they are ERROR, CRITICAL or FATAL. Other lines over the cap take the action.
         cat > $TENX_CONFIG/data/caps/actions.csv <<'EOF'
         container,action
-        checkout,offload
-        *,compact
+        checkout,compact
+        *,pass
         EOF
 
         export CAP_LOOKUP_FILE=$TENX_CONFIG/data/caps/caps.csv
         export ACTION_LOOKUP_FILE=$TENX_CONFIG/data/caps/actions.csv
 
-        # For any action except pass and drop, end the `tenx run` command in Step 9
-        # with `outputSoftDrop true`. All lines then return, those over the cap with
-        # their action in the `routeState` field. In the forwarder, send `offload` to
-        # your bucket and `tier_down` to the cheaper tier, and discard `drop`.
-        # The MCP server can write these routes.
-
         # To mute one pattern: https://doc.log10x.com/run/receive/rate/#protection-list
         ```
 
+    === ":material-arrow-decision: Routes"
+
+        With `outputSoftDrop true` (Step 9), lines return with their action in the `routeState` field. In the forwarder, send `offload` to your bucket and `tier_down` to the cheaper tier, and discard `drop`.
+
     === ":material-eye-outline: Read-only"
 
-        Skip the caps. In Step 9, replace `groupJoinLines false` with `receiverReadOnly true` and start the forwarder with the config from Step 3.
+        In Step 9, replace `groupJoinLines false` with `receiverReadOnly true` and start the forwarder with the config from Step 3.
 
 <span id="pair-with-retriever"></span>
 ??? tenx-integration "Step 8: Pair with Retriever (optional)"
 
-    Send a copy of every event to S3 ahead of the Receiver, and search it with the [Retriever](https://doc.log10x.com/apps/retriever/):
+    Copy every event to S3 ahead of the Receiver, and search it with the [Retriever](https://doc.log10x.com/apps/retriever/):
 
     === ":simple-fluentbit: Fluent-bit"
 
@@ -368,7 +369,7 @@ Compact works on Splunk for events up to 256 KB, and on self-hosted Elasticsearc
         service:
           pipelines:
             logs/to-tenx:
-              receivers: [filelog]
+              receivers: [filelog]   # keep your processors
               exporters: [awss3, otlp/tenx]
         ```
 
@@ -388,7 +389,11 @@ Compact works on Splunk for events up to 256 KB, and on self-hosted Elasticsearc
 
 ??? tenx-mainconfig "Step 9: Run"
 
-    Run the commands in the order shown, with any argument Step 7 adds.
+    Run each command in its own terminal, in this order. For compact, sample, tier_down or offload, end `tenx run` with `outputSoftDrop true`:
+
+    ```bash title="Fluent-bit example"
+    tenx run @run/input/forwarder/fluentbit @apps/receiver groupJoinLines false outputSoftDrop true
+    ```
 
     === ":simple-fluentd: Fluentd"
 
@@ -453,18 +458,19 @@ Compact works on Splunk for events up to 256 KB, and on self-hosted Elasticsearc
 
 ??? tenx-checklist "Step 10: Verify"
 
-    Check that the [log file](https://doc.log10x.com/manage/logging/) shows no errors and that events are counted:
+    Check the [log file](https://doc.log10x.com/manage/logging/) for errors, and that events are counted:
 
     ```bash
     grep -i error /var/log/tenx/tenx.log
 
-    # With the Prometheus scrape output of Step 6
+    # With the Prometheus scrape of Step 6. If node_exporter uses port 9100,
+    # set PROMETHEUS_SCRAPE_PORT in Step 2.
     curl -s http://localhost:9100/metrics | grep "^all_events_summaryBytes_total"
     ```
 
 ??? tenx-delete "Step 11: Teardown"
 
-    Restore the forwarder's own configuration, then uninstall Log10x:
+    Restore the forwarder's configuration, then uninstall Log10x:
 
     === ":simple-macos: Homebrew"
 
@@ -475,13 +481,13 @@ Compact works on Splunk for events up to 256 KB, and on self-hosted Elasticsearc
     === ":simple-linux: Linux"
 
         ```bash
-        # Run one. Script:
+        # Script install
         sudo rm -rf /opt/tenx-edge /etc/tenx /etc/profile.d/tenx.sh
 
-        # DEB
+        # DEB install
         sudo apt-get remove tenx-edge
 
-        # RPM
+        # RPM install
         sudo yum remove tenx-edge
         ```
 

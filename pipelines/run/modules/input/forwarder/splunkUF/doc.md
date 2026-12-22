@@ -223,7 +223,7 @@ This module suits Linux hosts where the Splunk Universal Forwarder reads log fil
 
 ??? tenx-recovery "Restarts and outages"
 
-    After a forwarder restart, Fluent Bit starts with the forwarder and reads on from its saved position in each file, so lines written while the forwarder was stopped are read then. Fluent Bit stops as soon as splunkd logs that it is shutting down, and at once when splunkd is killed. The records it had not yet written to the forwarder are sent at the next start. With `useACK = true` from step 4, a restart loses no line and indexes none twice.
+    After a forwarder restart, Fluent Bit starts with the forwarder and reads on from its saved position in each file, so lines written while the forwarder was stopped are read then. Fluent Bit stops as soon as splunkd logs that it is shutting down, and at once when splunkd is killed. The records it had not yet written to the forwarder are sent at the next start. With `useACK = true` from step 4 and the indexers reachable, a restart loses no line and indexes none twice.
 
     While a Receiver is stopped, Fluent Bit keeps the lines in its buffer and sends them on its retry schedule once the Receiver is back. The wait between tries grows, so their compact events can arrive minutes after the Receiver is back.
 

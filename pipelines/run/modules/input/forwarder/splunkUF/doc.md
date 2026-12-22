@@ -215,7 +215,7 @@ This module suits Linux hosts where the Splunk Universal Forwarder reads log fil
 
 ??? tenx-validate "Step 6: Check results"
 
-    Search the compact index through the app's `tx` macro, for example `` index=<compact index> `tx` ``. The events come back as their original text. A new template takes about a minute to reach the indexers, and until then its compact events come back unexpanded.
+    Search the compact index through the app's `tx` macro, for example `` index=<compact index> `tx` ``. The events come back as their original text. A new template takes about a minute to reach the indexers, and the Log10x App loads new templates every 5 minutes, so its compact events can come back unexpanded for that much longer.
 
     The add-on's errors, such as a skipped stanza or a missing Fluent Bit, appear in the forwarder's `splunkd.log` as `ERROR ExecProcessor` lines that name `tenx_pipe.sh`. The forwarder also sends them to the `_internal` index:
 
@@ -235,7 +235,7 @@ This module suits Linux hosts where the Splunk Universal Forwarder reads log fil
 
     Set `disabled = 1` on a source's stanza and enable the forwarder's monitor of its files. That source stops once the forwarder reloads its inputs, and the other stanzas run on. Lines of that source still on their way to the forwarder at that moment are not indexed. The monitor reads on from the position it saved before the switch, so the lines the add-on sent since then are indexed a second time, raw.
 
-    To remove the add-on, disable every stanza, then delete the `TA-tenx-pipe` folder and the checkpoint folder.
+    To remove the add-on, delete the `TA-tenx-pipe` folder, restart the forwarder, then delete the checkpoint folder. Until the restart, the forwarder keeps trying to start the add-on and logs an error each time.
 
 ## File relay
 

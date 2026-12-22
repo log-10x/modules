@@ -51,7 +51,7 @@ Compact works on Splunk for events up to 256 KB, and on self-hosted Elasticsearc
 
 ??? tenx-forwarderinputs "Step 3: Configure Your Forwarder"
 
-    For read-only mode, follow Step 3 of the [Reporter](https://doc.log10x.com/apps/reporter/run/), or the Vector tab here. Otherwise, match your tab's multiline pattern to your events' first line.
+    Set the multiline pattern in your tab to match the first line of your events.
 
     === ":simple-fluentd: Fluentd"
 
@@ -254,6 +254,10 @@ Compact works on Splunk for events up to 256 KB, and on self-hosted Elasticsearc
             source: myapp
         ```
 
+    === ":material-eye-outline: Read-only"
+
+        Use your forwarder's tab in Step 3 of the [Reporter](https://doc.log10x.com/apps/reporter/run/). For Vector, use the Vector tab here.
+
 ??? tenx-symbols "Step 4: Symbol Library (optional)"
 
     Log10x ships a default [symbol library](https://doc.log10x.com/compile/link/#symbol-library), the message text found in source code. To add your own, copy it to `$TENX_SYMBOLS_PATH` or add its folder in the [symbol config](#symbols).
@@ -389,11 +393,7 @@ Compact works on Splunk for events up to 256 KB, and on self-hosted Elasticsearc
 
 ??? tenx-mainconfig "Step 9: Run"
 
-    Run each command in its own terminal, in this order. For compact, sample, tier_down or offload, end `tenx run` with `outputSoftDrop true`:
-
-    ```bash title="Fluent-bit example"
-    tenx run @run/input/forwarder/fluentbit @apps/receiver groupJoinLines false outputSoftDrop true
-    ```
+    Run each command in its own terminal, in this order, with the variables of Steps 2 and 7 set.
 
     === ":simple-fluentd: Fluentd"
 
@@ -455,6 +455,11 @@ Compact works on Splunk for events up to 256 KB, and on self-hosted Elasticsearc
         fluent-bit -c /etc/fluent-bit/tenx-sidecar.conf
         sudo systemctl restart datadog-agent
         ```
+
+    ```bash title="Compact, sample, tier_down or offload"
+    # End the tenx command with outputSoftDrop true. Fluent-bit example:
+    tenx run @run/input/forwarder/fluentbit @apps/receiver groupJoinLines false outputSoftDrop true
+    ```
 
 ??? tenx-checklist "Step 10: Verify"
 

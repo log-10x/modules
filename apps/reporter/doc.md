@@ -219,7 +219,7 @@ An AI agent can run this install through the [MCP server](https://doc.log10x.com
 
 ??? tenx-mainconfig "Step 7: Run"
 
-    Run each command in its own terminal, in this order.
+    Run each command in its own terminal, in this order, with the variables of Step 2 set.
 
     === ":simple-fluentd: Fluentd"
 

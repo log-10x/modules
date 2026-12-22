@@ -162,13 +162,15 @@ FB=$!
 echo "$FB" > "$PIDFILE"
 
 # A stop waits for the piece being copied, so that its place is recorded.
-STOP=
+STOP=; DOWN=
 trap 'STOP=1' TERM INT HUP
+trap 'STOP=1; DOWN=1' USR1
 
 # As splunkd sends SIGTERM to its inputs it closes its outputs, and it drops what an input
-# writes from then on. It logs the shutdown first, so that line ends the copying.
-tail --pid=$$ -q -n 0 -F "$LOGS/splunkd.log" "$LOGS/splunkd_stderr.log" 2>/dev/null | {
-	grep -q -m 1 -E '^[-0-9]+ [0-9:.]+ [-+0-9]+ ([A-Z]+ +Shutdown +\[[0-9]+ Shutdown\] - Shutting down splunkd|Interrupt signal received)' && kill -TERM $$
+# writes from then on. It logs the shutdown first, so that line ends the copying. The script
+# then waits for the SIGTERM, because splunkd starts an input that exits again.
+tail --pid=$$ -s 0.2 --max-unchanged-stats=1 -q -n 0 -F "$LOGS/splunkd.log" "$LOGS/splunkd_stderr.log" 2>/dev/null | {
+	grep -q -m 1 -E '^[-0-9]+ [0-9:.]+ [-+0-9]+ ([A-Z]+ +Shutdown +\[[0-9]+ Shutdown\] - Shutting down splunkd|Interrupt signal received)' && kill -USR1 $$
 } >/dev/null &
 
 # The addresses of the indexers, from the connections splunkd has logged. The file is empty when
@@ -188,14 +190,12 @@ known() {
 	mv "$SPOOL/indexers.new" "$SPOOL/indexers"
 }
 gate() {
+	{ [ "$G" = closed ] || [ ! -s "$SPOOL/indexers" ]; } && [ $((LOOP % 4)) = 0 ] && known
 	G=$(cat /proc/net/tcp /proc/net/tcp6 2>/dev/null |
 		awk -v state="$SPOOL/down.new" -f "$BIN/tenx_gate.awk" "$SPOOL/indexers" "$SPOOL/down" -)
 	mv "$SPOOL/down.new" "$SPOOL/down"
-	if [ "$G" = closed ] || [ ! -s "$SPOOL/indexers" ]; then
-		[ $((LOOP % 4)) = 0 ] && known
-		# splunkd sets up its output in its first seconds.
-		[ -s "$SPOOL/indexers" ] || [ "$LOOP" -gt 20 ] || G=closed
-	fi
+	# splunkd sets up its output in its first seconds.
+	[ -s "$SPOOL/indexers" ] || [ "$LOOP" -gt 20 ] || G=closed
 	if [ "$G" = closed ]; then
 		[ -e "$SPOOL/closed" ] || { uptime; echo "$RUN $(mark $((NOW - REPLAY)))" > "$SPOOL/closed"; }
 	elif [ "$G" = open ] && [ -z "$STOP" ]; then
@@ -251,24 +251,30 @@ tidy() {
 	fi
 }
 
-DROP=0; LOOP=0; : > "$SPOOL/indexers"; : > "$SPOOL/down"
+DROP=0; LOOP=0; G=; : > "$SPOOL/indexers"; : > "$SPOOL/down"
 # splunkd's process runner can outlive splunkd for a few seconds, so the script also watches
 # splunkd itself.
-while [ -z "$STOP" ] && kill -0 "$FB" 2>/dev/null; do
-	[ "$(cut -d' ' -f4 /proc/$$/stat)" = "$PARENT" ] || break
-	[ -z "$SPLUNKD" ] || kill -0 "$SPLUNKD" 2>/dev/null || break
+splunkd_runs() {
+	[ "$(cut -d' ' -f4 /proc/$$/stat)" = "$PARENT" ] && { [ -z "$SPLUNKD" ] || kill -0 "$SPLUNKD" 2>/dev/null; }
+}
+# A signal ends the pause at once.
+pause() { sleep 0.5 >/dev/null & wait $!; }
+while [ -z "$STOP" ] && kill -0 "$FB" 2>/dev/null && splunkd_runs; do
 	gate
 	[ "$G" = open ] && [ -z "$STOP" ] && copy && more=1 || more=
-	[ $((LOOP % 20)) = 0 ] && tidy
+	{ [ $((LOOP % 20)) = 0 ] || [ "$(size "$SPOOL/events")" -gt "$PIECE" ]; } && tidy
 	LOOP=$((LOOP + 1))
 	[ -n "$more" ] && continue
-	# A signal ends the wait at once.
-	sleep 0.5 >/dev/null &
-	wait $!
+	pause
 done
 
 # What Fluent Bit still holds it sends again at the next start.
 exec 2>/dev/null
 kill -KILL "$FB"
 rm -f "$PIDFILE"
+if [ -n "$DOWN" ]; then
+	STOP=
+	while [ -z "$STOP" ] && splunkd_runs; do pause; done
+	STOP=1
+fi
 [ -n "$STOP" ]

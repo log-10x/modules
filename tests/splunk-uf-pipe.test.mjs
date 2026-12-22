@@ -1,10 +1,12 @@
 // The Universal Forwarder add-on TA-tenx-pipe: the Fluent Bit configuration its awk script
 // writes from the input configuration splunkd sends, and the <event> elements its Lua filter
-// writes. The Lua tests run when luajit or lua is on the PATH, and the shutdown tests on Linux.
+// writes, the gate and the sender awk scripts, and the spool the input script copies from. The
+// Lua tests run when luajit or lua is on the PATH, and the tests of the input script on Linux.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync, existsSync } from 'node:fs';
+import { createServer, connect } from 'node:net';
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -149,8 +151,10 @@ test("the Receiver's connection notice is dropped without a message", { skip: !l
   assert.equal(r.stderr, '');
 });
 
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms, false));
+
 // Starts the input with a stand-in for Fluent Bit, writes `line` to a splunkd log and returns
-// how the input ended: whether it exited within five seconds, and whether the stand-in did.
+// whether the stand-in and the input still run three seconds later, and after a SIGTERM.
 async function endsOn(logFile, line, rotate = false) {
   const home = mkdtempSync(join(tmpdir(), 'tenx-home-'));
   const logs = join(home, 'var', 'log', 'splunk');
@@ -165,7 +169,6 @@ async function endsOn(logFile, line, rotate = false) {
     { env: { ...process.env, SPLUNK_HOME: home }, stdio: ['pipe', 'ignore', 'inherit'] });
   const exited = new Promise((resolve) => child.on('exit', () => resolve(true)));
   child.stdin.end(input(ckpt, { templates: { ...TEMPLATES, fluentbit }, a: { path: '/var/log/a.log' } }));
-  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms, false));
   const pidfile = join(ckpt, 'fluent-bit.pid');
   for (let i = 0; i < 50 && !existsSync(pidfile); i++) await wait(100);
   await wait(1000);
@@ -176,11 +179,13 @@ async function endsOn(logFile, line, rotate = false) {
     await wait(1500);
   }
   appendFileSync(join(logs, logFile), line + '\n');
-  const ended = await Promise.race([exited, wait(5000)]);
+  await wait(3000);
+  const runs = (pid) => existsSync(`/proc/${pid}`);
+  const after = { fluentBit: runs(fb), input: runs(child.pid) };
   child.kill('SIGTERM');
   await exited;
   await wait(500);
-  return { ended, fluentBitLeft: existsSync(`/proc/${fb}`) };
+  return { ...after, fluentBitLeft: runs(fb) };
 }
 
 const linux = process.platform === 'linux';
@@ -188,16 +193,16 @@ const linux = process.platform === 'linux';
 test('Fluent Bit stops when splunkd logs its shutdown', { skip: !linux }, async () => {
   assert.deepEqual(await endsOn('splunkd.log',
     '12-22-2026 02:16:15.831 +0000 INFO  Shutdown [6012 Shutdown] - Shutting down splunkd'),
-  { ended: true, fluentBitLeft: false });
+  { fluentBit: false, input: true, fluentBitLeft: false });
   assert.deepEqual(await endsOn('splunkd_stderr.log',
     '2026-12-22 02:16:15.767 +0000 Interrupt signal received sent by PID 6109, command="splunk restart"'),
-  { ended: true, fluentBitLeft: false });
+  { fluentBit: false, input: true, fluentBitLeft: false });
 });
 
 test('the shutdown line is seen after splunkd.log is rotated', { skip: !linux }, async () => {
   assert.deepEqual(await endsOn('splunkd.log',
     '12-22-2026 02:16:15.831 +0000 INFO  Shutdown [6012 Shutdown] - Shutting down splunkd', true),
-  { ended: true, fluentBitLeft: false });
+  { fluentBit: false, input: true, fluentBitLeft: false });
 });
 
 test('Fluent Bit goes on through lines that quote the shutdown line', { skip: !linux }, async () => {
@@ -206,5 +211,186 @@ test('Fluent Bit goes on through lines that quote the shutdown line', { skip: !l
     '12-22-2026 02:16:15.831 +0000 INFO  TailReader [6012 tailreader0] - Shutting down splunkd',
     `12-22-2026 02:16:15.831 +0000 ERROR ExecProcessor [4603 ExecProcessor] - message from "a.sh" ${shutdown}`,
     '12-22-2026 02:16:15.831 +0000 ERROR ExecProcessor [4603 ExecProcessor] - message from "a.sh" Interrupt signal received',
-  ].join('\n')), { ended: false, fluentBitLeft: false });
+  ].join('\n')), { fluentBit: true, input: true, fluentBitLeft: false });
+});
+
+// A gate that keeps its state between calls. Each connection is
+// [local port, remote address as in /proc/net/tcp, state, timer, retransmits].
+function gate(indexers) {
+  const dir = mkdtempSync(join(tmpdir(), 'tenx-gate-'));
+  const [known, state, next] = ['known', 'state', 'next'].map((f) => join(dir, f));
+  writeFileSync(known, indexers.join('\n') + '\n');
+  writeFileSync(state, '');
+  return (...connections) => {
+    const lines = connections.map(([port, remote, st = '01', timer = '00', retransmits = '00000000'], i) =>
+      `   ${i}: 030013AC:${port} ${remote} ${st} 00000000:00000000 ${timer}:00000000 ${retransmits}  1000 0 1`);
+    const r = spawnSync('awk', ['-v', `state=${next}`, '-f', join(bin, 'tenx_gate.awk'), known, state, '-'],
+      { input: ['  sl  local_address rem_address   st', ...lines].join('\n') + '\n', encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    renameSync(next, state);
+    return r.stdout.trim();
+  };
+}
+const A = '020013AC:270D', B = '040013AC:270D';
+const RETRY = ['01', '01', '00000001'], ZERO_WINDOW = ['01', '04', '00000000'];
+
+test('the gate is open while a connection to an indexer works', () => {
+  const g = gate(['172.19.0.2:9997']);
+  assert.equal(g(['A001', A]), 'open');
+  assert.equal(g(['A001', '0000000000000000FFFF0000' + A]), 'open');
+  assert.equal(g(['A001', A, '02']), 'closed');
+  assert.equal(g(['A001', B]), 'closed');
+  assert.equal(g(), 'closed');
+});
+
+test('the gate closes on a connection that sends again or meets a full receiver', () => {
+  assert.equal(gate(['172.19.0.2:9997'])(['A001', A, ...RETRY]), 'closed');
+  assert.equal(gate(['172.19.0.2:9997'])(['A001', A, ...ZERO_WINDOW]), 'closed');
+});
+
+test('an idle connection does not reopen the gate, a new or recovered one does', () => {
+  const g = gate(['172.19.0.2:9997']);
+  assert.equal(g(['A001', A], ['A002', A]), 'open');
+  assert.equal(g(['A001', A, ...RETRY], ['A002', A]), 'closed');
+  assert.equal(g(['A002', A]), 'closed');
+  assert.equal(g(['A002', A], ['A003', A]), 'open');
+  assert.equal(g(['A003', A, ...RETRY]), 'closed');
+  assert.equal(g(['A003', A]), 'open');
+});
+
+test('the gate is open while one of several indexers works, or when none is known', () => {
+  assert.equal(gate(['172.19.0.2:9997', '172.19.0.4:9997'])(['A001', A, ...RETRY], ['A002', B]), 'open');
+  assert.equal(gate([])(), 'open');
+});
+
+function send(text) {
+  const count = join(mkdtempSync(join(tmpdir(), 'tenx-send-')), 'count');
+  const r = spawnSync('awk', ['-v', `count=${count}`, '-f', join(bin, 'tenx_send.awk')],
+    { input: text, encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' } });
+  assert.equal(r.status, 0, r.stderr);
+  return { out: r.stdout, count: existsSync(count) ? Number(readFileSync(count, 'utf8')) : 0 };
+}
+
+test('the sender passes whole events and counts their bytes', () => {
+  const one = '<event stanza="a"><data>é</data></event>\n';
+  const two = '<event stanza="a"><data>first\nsecond</data></event>\n';
+  const cut = '<event stanza="a"><data>thi';
+  assert.deepEqual(send(one + two + cut), { out: one + two, count: Buffer.byteLength(one + two) });
+  assert.deepEqual(send(cut), { out: '', count: 0 });
+});
+
+test('the sender drops an event a killed Fluent Bit left unfinished', () => {
+  const cut = '<event stanza="a"><data>thi';
+  const whole = '<event stanza="a"><data>this</data></event>\n';
+  assert.deepEqual(send(cut + whole), { out: whole, count: cut.length + whole.length });
+});
+
+// A forwarder's home with an indexer the input script sees as connected until drop() is called.
+async function forwarder() {
+  const home = mkdtempSync(join(tmpdir(), 'tenx-home-'));
+  const logs = join(home, 'var', 'log', 'splunk');
+  const ckpt = join(home, 'ckpt');
+  mkdirSync(logs, { recursive: true });
+  mkdirSync(ckpt);
+  const accepted = [];
+  const server = createServer((c) => { c.on('error', () => {}); accepted.push(c); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  let client;
+  const dial = () => new Promise((resolve) => { client = connect(port, '127.0.0.1', resolve); client.on('error', () => {}); });
+  const drop = () => { client.destroy(); for (const c of accepted) c.destroy(); };
+  await dial();
+  writeFileSync(join(logs, 'splunkd_stderr.log'), '');
+  writeFileSync(join(logs, 'splunkd.log'), [
+    '12-22-2026 02:16:10.000 +0000 INFO  TcpOutputProc [1 parsing] - tcpout group idx using Auto load balanced forwarding',
+    `12-22-2026 02:16:11.000 +0000 INFO  AutoLoadBalancedConnectionStrategy [1 TcpOutEloop] - Connected to idx=127.0.0.1:${port}:0`,
+  ].join('\n') + '\n');
+  // The stand-in for Fluent Bit writes numbered events and goes on from the last number.
+  const start = async (ms, settings = {}, pad = 0) => {
+    const fluentbit = join(home, 'fluent-bit');
+    writeFileSync(fluentbit, `#!/bin/sh
+d=$(dirname "$3"); n=$(cat "$d/n" 2>/dev/null || echo 0); pad=$(printf '%0${pad || 1}d' 0)
+while :; do n=$((n + 1)); echo "$n" > "$d/n"
+echo "<event stanza=\\"a\\"><data>$n $pad</data></event>" >> "$d/spool/events"; sleep 0.05; done
+`);
+    chmodSync(fluentbit, 0o755);
+    const child = spawn('/bin/sh', [join(bin, 'tenx_pipe.sh')],
+      { env: { ...process.env, SPLUNK_HOME: home }, stdio: ['pipe', 'pipe', 'pipe'] });
+    let out = '', err = '';
+    child.stdout.on('data', (d) => { out += d; });
+    child.stderr.on('data', (d) => { err += d; });
+    const closed = new Promise((resolve) => child.on('close', resolve));
+    child.stdin.end(input(ckpt, { templates: { ...TEMPLATES, fluentbit, ...settings }, a: { path: '/var/log/a.log' } }));
+    await wait(ms);
+    return {
+      numbers: () => [...out.matchAll(/<data>(\d+) /g)].map((m) => Number(m[1])),
+      err: () => err,
+      stop: async () => { child.kill('SIGTERM'); await closed; },
+    };
+  };
+  return { spool: join(ckpt, 'spool'), start, drop, reconnect: dial, close: () => { drop(); server.close(); } };
+}
+const run = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+
+test('events wait in the spool while no indexer is connected', { skip: !linux }, async () => {
+  const f = await forwarder();
+  const p = await f.start(3000);
+  assert.ok(p.numbers().length > 10);
+  f.drop();
+  await wait(1500);
+  const held = p.numbers().length;
+  await wait(1500);
+  assert.equal(p.numbers().length, held);
+  await f.reconnect();
+  await wait(2500);
+  const all = p.numbers();
+  await p.stop();
+  f.close();
+  assert.ok(all.length > held);
+  assert.deepEqual(all, run(1, all.length));
+});
+
+test('a restart with the indexer connected sends each event once', { skip: !linux }, async () => {
+  const f = await forwarder();
+  const p = await f.start(3000);
+  await p.stop();
+  const q = await f.start(3000);
+  await q.stop();
+  f.close();
+  const all = [...p.numbers(), ...q.numbers()];
+  assert.ok(q.numbers().length > 10);
+  assert.deepEqual(all, run(1, all.length));
+});
+
+test('a restart without a connection sends the last seconds of events again', { skip: !linux }, async () => {
+  const f = await forwarder();
+  const p = await f.start(5000, { replay: '2' });
+  f.drop();
+  await wait(1500);
+  await p.stop();
+  const last = p.numbers().at(-1);
+  // The state names the splunkd that wrote it, and both runs here have the same parent.
+  const closed = join(f.spool, 'closed');
+  writeFileSync(closed, readFileSync(closed, 'utf8').replace(/^\S+/, 'earlier'));
+  await f.reconnect();
+  const q = await f.start(3000, { replay: '2' });
+  await q.stop();
+  f.close();
+  const again = q.numbers();
+  assert.ok(again[0] > 1 && again[0] < last, `starts at ${again[0]}, the first run ended at ${last}`);
+  assert.ok(again.at(-1) > last);
+  assert.deepEqual(again, run(again[0], again.at(-1)));
+});
+
+test('a full spool drops its oldest events with a message', { skip: !linux }, async () => {
+  const f = await forwarder();
+  f.drop();
+  const p = await f.start(12000, { buffer_limit: '1M' }, 20000);
+  const held = readdirSync(f.spool).filter((n) => n.startsWith('events'))
+    .reduce((sum, n) => sum + statSync(join(f.spool, n)).size, 0);
+  await p.stop();
+  f.close();
+  assert.ok(held < 1.3 * 1024 * 1024, `the spool holds ${held} bytes`);
+  assert.match(p.err(), /tenx_pipe: dropped the oldest \d+ bytes of the spool to stay under buffer_limit/);
+  assert.deepEqual(p.numbers(), []);
 });

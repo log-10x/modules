@@ -109,6 +109,14 @@ stop() {
 	exit 0
 }
 trap stop TERM INT HUP
+
+# As splunkd sends SIGTERM to its inputs it closes its outputs, and it drops what an input
+# writes from then on. It logs the shutdown first, so that line stops Fluent Bit.
+LOGS="${SPLUNK_HOME:-$BIN/../../../..}/var/log/splunk"
+tail --pid=$$ -q -n 0 -F "$LOGS/splunkd.log" "$LOGS/splunkd_stderr.log" 2>/dev/null | {
+	grep -q -m 1 -E '(Shutdown +\[.*\] - Shutting down splunkd|^[-0-9]+ [^ ]+ [-+0-9]+ Interrupt signal received)' && kill -TERM $$
+} >/dev/null &
+
 # splunkd's process runner can outlive splunkd for a few seconds, so the script also watches
 # splunkd itself and stops Fluent Bit as soon as splunkd is gone.
 PARENT=$PPID
@@ -117,7 +125,9 @@ SPLUNKD=$(cut -d' ' -f4 "/proc/$PARENT/stat" 2>/dev/null)
 while kill -0 "$FB" 2>/dev/null; do
 	[ "$(cut -d' ' -f4 /proc/$$/stat)" = "$PARENT" ] || stop
 	[ -z "$SPLUNKD" ] || kill -0 "$SPLUNKD" 2>/dev/null || stop
-	sleep 0.2
+	# A signal ends the wait at once.
+	sleep 0.2 >/dev/null &
+	wait $!
 done
 rm -f "$PIDFILE"
 wait "$FB"

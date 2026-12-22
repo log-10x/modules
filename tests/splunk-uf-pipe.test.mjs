@@ -1,10 +1,10 @@
 // The Universal Forwarder add-on TA-tenx-pipe: the Fluent Bit configuration its awk script
 // writes from the input configuration splunkd sends, and the <event> elements its Lua filter
-// writes. The Lua tests run when luajit or lua is on the PATH.
+// writes. The Lua tests run when luajit or lua is on the PATH, and the shutdown tests on Linux.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -147,4 +147,49 @@ test("the Receiver's connection notice is dropped without a message", { skip: !l
   {message = "10x engine connected to 127.0.0.1:24225"}) io.write(code)`);
   assert.equal(r.stdout, '-1');
   assert.equal(r.stderr, '');
+});
+
+// Starts the input with a stand-in for Fluent Bit, writes `line` to a splunkd log and returns
+// how the input ended: whether it exited within five seconds, and whether the stand-in did.
+async function endsOn(logFile, line) {
+  const home = mkdtempSync(join(tmpdir(), 'tenx-home-'));
+  const logs = join(home, 'var', 'log', 'splunk');
+  const ckpt = join(home, 'ckpt');
+  mkdirSync(logs, { recursive: true });
+  mkdirSync(ckpt);
+  for (const f of ['splunkd.log', 'splunkd_stderr.log']) writeFileSync(join(logs, f), '');
+  const fluentbit = join(home, 'fluent-bit');
+  writeFileSync(fluentbit, '#!/bin/sh\nexec sleep 60\n');
+  chmodSync(fluentbit, 0o755);
+  const child = spawn('/bin/sh', [join(bin, 'tenx_pipe.sh')],
+    { env: { ...process.env, SPLUNK_HOME: home }, stdio: ['pipe', 'ignore', 'inherit'] });
+  const exited = new Promise((resolve) => child.on('exit', () => resolve(true)));
+  child.stdin.end(input(ckpt, { templates: { ...TEMPLATES, fluentbit }, a: { path: '/var/log/a.log' } }));
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms, false));
+  const pidfile = join(ckpt, 'fluent-bit.pid');
+  for (let i = 0; i < 50 && !existsSync(pidfile); i++) await wait(100);
+  await wait(1000);
+  const fb = Number(readFileSync(pidfile, 'utf8'));
+  appendFileSync(join(logs, logFile), line + '\n');
+  const ended = await Promise.race([exited, wait(5000)]);
+  child.kill('SIGTERM');
+  await exited;
+  return { ended, fluentBitLeft: existsSync(`/proc/${fb}`) };
+}
+
+const linux = process.platform === 'linux';
+
+test('Fluent Bit stops when splunkd logs its shutdown', { skip: !linux }, async () => {
+  assert.deepEqual(await endsOn('splunkd.log',
+    '12-22-2026 02:16:15.831 +0000 INFO  Shutdown [6012 Shutdown] - Shutting down splunkd'),
+  { ended: true, fluentBitLeft: false });
+  assert.deepEqual(await endsOn('splunkd_stderr.log',
+    '2026-12-22 02:16:15.767 +0000 Interrupt signal received sent by PID 6109, command="splunk restart"'),
+  { ended: true, fluentBitLeft: false });
+});
+
+test('Fluent Bit goes on through other lines of splunkd.log', { skip: !linux }, async () => {
+  assert.deepEqual(await endsOn('splunkd.log',
+    '12-22-2026 02:16:15.831 +0000 INFO  TailReader [6012 tailreader0] - Shutting down splunkd'),
+  { ended: false, fluentBitLeft: false });
 });

@@ -629,7 +629,7 @@ A scheduled job on the heavy forwarder's host deletes the file destination's fil
 
 Set `<minutes>` above the longest time the Receivers may be stopped, because a file deleted before Fluent Bit has read it is lost.
 
-The second folder takes a job of its own, which deletes a file only when the heavy forwarder reports it as finished reading and it has not changed for `<minutes>` minutes:
+The second folder takes a job of its own, which deletes a file only when the heavy forwarder has read it to the end and it has not changed for `<minutes>` minutes:
 
 ```sh title="/opt/tenx/compact-clean.sh"
 status=$(curl -skf -K /opt/tenx/splunk-auth "https://localhost:8089/services/admin/inputstatus/TailingProcessor:FileStatus?output_mode=json") || {
@@ -640,7 +640,7 @@ status=$(curl -skf -K /opt/tenx/splunk-auth "https://localhost:8089/services/adm
 }
 printf '%s' "$status" | python3 -c 'import json, os, sys
 for path, status in json.load(sys.stdin)["entry"][0]["content"]["inputs"].items():
-    if (status.get("type") in ("finished reading", "done reading (batch)") and os.path.isfile(path)
+    if (status.get("type") in ("open file", "finished reading", "done reading (batch)") and os.path.isfile(path)
             and status.get("file position") == os.path.getsize(path)):
         print(path)' > /opt/tenx/compact-finished.txt
 find /opt/tenx/compact -type f -mmin +"$MINUTES" | grep -Fx -f /opt/tenx/compact-finished.txt |
@@ -717,7 +717,7 @@ Each Receiver reads up to 2 MB a second by default (`forwarderInputBytesLimit`),
 
 **Switching it off.** Remove the `TRANSFORMS-zzz_tenx` lines from the heavy forwarder's `props.conf` and restart it. The chosen sourcetypes then go to the indexers raw, and no new file reaches `/opt/tenx/rfs`.
 
-Once the files in `/opt/tenx/compact/events` stop changing and the heavy forwarder reports them as finished reading, stop Fluent Bit and the Receivers.
+Once the files in `/opt/tenx/compact/events` stop changing and the heavy forwarder has read them to the end, stop Fluent Bit and the Receivers.
 
 ??? tenx-rollback "Remove the clean-up job and its user"
 

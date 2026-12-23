@@ -146,8 +146,15 @@ The [Log10x App](https://doc.log10x.com/apps/receiver/compact/splunk/), a Splunk
     - Sets the indexed field `tenx_time=sender` on every other event. With it, the app uses the time the Collector gave the event in place of a timestamp in the event's text.
     - Removes `com.splunk.sourcetype` from each resource and from every other event. The Splunk HEC exporter would otherwise use it in place of `tenx_encoded`, the sourcetype the app looks for.
     - Merges a field profile's `fields` map into the event's attributes. A field profile is the list of fields a source's Splunk add-on reads.
+    - Sets the event's Splunk source to the path of its log file, and its Splunk host to the value of `TENX_NODE_NAME`. A source or host the event already carries is kept.
+
+    The `filelog` receiver records the path only with `include_file_path: true`. Set `TENX_NODE_NAME` in the Collector's environment to the name of the machine; in Kubernetes, fill it from the pod's `spec.nodeName`.
 
     ```yaml title="otelcol.yaml"
+    receivers:
+      filelog:
+        include_file_path: true
+
     processors:
       transform/splunk:
         error_mode: ignore
@@ -161,6 +168,8 @@ The [Log10x App](https://doc.log10x.com/apps/receiver/compact/splunk/), a Splunk
               - 'set(attributes["tenx_time"], "sender") where attributes["tenx_tag"] == nil'
               - 'merge_maps(attributes, attributes["fields"], "upsert") where attributes["fields"] != nil'
               - 'delete_key(attributes, "fields")'
+              - 'set(attributes["com.splunk.source"], attributes["log.file.path"]) where attributes["tenx_tag"] == nil and attributes["log.file.path"] != nil and attributes["com.splunk.source"] == nil and resource.attributes["com.splunk.source"] == nil'
+              - 'set(attributes["host.name"], "${env:TENX_NODE_NAME}") where attributes["tenx_tag"] == nil and attributes["log.file.path"] != nil and attributes["host.name"] == nil and resource.attributes["host.name"] == nil'
               - 'set(body, {"templateHash": attributes["templateHash"], "template": attributes["template"]}) where attributes["tenx_tag"] == "tenx-template"'
               - 'set(body["templateEncoding"], attributes["templateEncoding"]) where attributes["tenx_tag"] == "tenx-template" and attributes["templateEncoding"] != nil'
               - 'set(body["timestampFormat"], attributes["timestampFormat"]) where attributes["tenx_tag"] == "tenx-template" and attributes["timestampFormat"] != nil'

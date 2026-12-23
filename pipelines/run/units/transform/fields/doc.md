@@ -52,7 +52,7 @@ A value ends at its line. To read `Message` as the whole message, add `fieldLine
 
 ### :material-tag-multiple: Fields on compact events
 
-`compactFields` lists fields that `encode()` writes with each compact event, so that a destination can index them without expanding the event. `compactFieldsForm` sets where they go: in the event's record as a JSON object (`object`, the default) or as one string (`text`), or in the compact text itself (`labelled`):
+`compactFields` lists fields that `encode()` writes with each compact event, so that a destination can index them without expanding the event. `compactFieldsForm` sets where they go: the event's record, as a JSON object (`object`, the default) or one string (`text`), or the compact text (`labelled`):
 
 ``` yaml
 fieldReaders: [xml]

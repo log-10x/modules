@@ -74,7 +74,13 @@ A profile sets `fieldReaders` and `compactFields` for one source. A security sou
 - `stream-dns.yaml`, `stream-tcp.yaml` and `stream-ip.yaml`: Splunk Stream DNS, TCP and IP events.
 - `fortigate.yaml`: FortiGate key=value logs.
 
-`kubernetes-json.yaml` is for Kubernetes container logs that reach Splunk as whole JSON records, as Fluent Bit's kubernetes filter writes them. It lists the stream, the namespace, pod, container and node, the container image and ids, the pod id and address, and the common workload labels such as `app.kubernetes.io/name`, under the names Splunk's JSON extraction gives them. A search that filters or groups by these fields needs no expansion.
+`kubernetes-json.yaml` is for Kubernetes container logs that reach Splunk as whole JSON records, as Fluent Bit's kubernetes filter writes them. A search that filters or groups by the fields it lists needs no expansion. They have the names Splunk's JSON extraction gives them:
+
+- the stream
+- the namespace, pod, container and node
+- the container image, its id and the container id
+- the pod id and address
+- the common workload labels, such as `app.kubernetes.io/name`
 
 The profiles are in the config folder [run/fields](https://github.com/log-10x/config/tree/main/pipelines/run/fields). Select one by its path on the launch line:
 

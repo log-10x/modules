@@ -315,6 +315,7 @@ Start Fluent Bit once with each file, the one that writes Folder B first: `fluen
 
 ```ini title="inputs.conf"
 [monitor:///var/log/tenx/app.log]
+source = /var/log/app/app.log
 index = your_logs_index
 sourcetype = tenx_encoded
 _meta = tenx_sourcetype::your:original:sourcetype
@@ -325,6 +326,14 @@ sourcetype = tenx_dml_raw_json
 ```
 
 `tenx_encoded` is the sourcetype the app expands. `_meta` adds the indexed field `tenx_sourcetype`, which holds the sourcetype the events have when sent raw, for example `XmlWinEventLog` or `aws:cloudtrail`. The app's `tx` macro reads it to apply that sourcetype's field extractions.
+
+`source` gives the compact events the path of the original log, so that a search on that source finds them.
+
+Where the stanzas are in an app of their own, such as `tenx_relay`, give the app to the user the forwarder runs as, then restart the forwarder:
+
+```bash
+chown -R "$(stat -c %U:%G /opt/splunkforwarder/var)" /opt/splunkforwarder/etc/apps/tenx_relay
+```
 
 The template records go to the `tenx_dml` index, from which the app fills its KV Store. Before the forwarder starts sending, create both indexes, `tenx_dml` and the compact index, where the events are indexed.
 

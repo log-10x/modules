@@ -638,9 +638,10 @@ status=$(curl -skf -K /opt/tenx/splunk-auth "https://localhost:8089/services/adm
   logger -t tenx-compact-clean "$m" 2>/dev/null
   exit 1
 }
-printf '%s' "$status" | python3 -c 'import json, sys
+printf '%s' "$status" | python3 -c 'import json, os, sys
 for path, status in json.load(sys.stdin)["entry"][0]["content"]["inputs"].items():
-    if status.get("type") == "finished reading":
+    if (status.get("type") in ("finished reading", "done reading (batch)") and os.path.isfile(path)
+            and status.get("file position") == os.path.getsize(path)):
         print(path)' > /opt/tenx/compact-finished.txt
 find /opt/tenx/compact -type f -mmin +"$MINUTES" | grep -Fx -f /opt/tenx/compact-finished.txt |
   while read -r f; do rm -f "$f"; done

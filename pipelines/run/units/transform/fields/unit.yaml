@@ -284,10 +284,11 @@ unit:
         of a code and is not in the codes file, is written as `_`.
 
         An entry that ends in `.*`, such as `Event.EventData.*`, adds every field
-        whose name is that prefix and one more segment, under that last segment,
-        including a field another entry writes under another name. An element
-        missing its `fieldNameAttributes` attribute, such as `<Data>` without
-        `Name`, is left out.
+        whose name is that prefix and one more segment, under that last segment. This
+        includes a field another entry writes under another name.
+
+        An element missing its `fieldNameAttributes` attribute, such as `<Data>`
+        without `Name`, is left out of a `.*` entry.
 
         The fields are read from each event's text where its template places
         them, and an empty value is left out. An event is written whole
@@ -307,24 +308,28 @@ unit:
         - `value`: a value, or a name read from the event, does not decode;
         - `tooLong`: a value is longer than `compactFieldsMaxValue`;
         - `unsafe`: a value holds a character that `compactFieldsUnsafeChars` matches;
-        - `labelLayout`: in the `labelled` form, its template's fields and variables
-          cannot be laid out in the labelled encoding, as when a field's text cuts a variable;
-        - `labelValue`: in the `labelled` form, a decoded value differs from its text
-          in the event, trim drops white space around a value that the labelled
-          template does not keep, a value contains a line break or a `"` followed by a
-          space, a key and `|` or `=`, the timestamp written back in the launch's zone
-          differs from its text, or an AM or PM after a timestamp read on a 24-hour
-          clock is on the other side of noon from its hour;
+        - `labelLayout`: in the `labelled` form, the labelled encoding cannot lay out its
+          template's fields and variables, as when a field's text cuts a variable;
+        - `labelValue`: in the `labelled` form, its values cannot give its text back
+          exactly, in one of the cases below;
         - `listValue`: in the `labelled` form, an output has more than one value;
-        - `unnamed`: in the `labelled` form, a field that a `.*` entry covers has a
-          name read from the event, or a name that cannot be a key and is not in the
-          codes file.
+        - `unnamed`: in the `labelled` form, a `.*` entry's field is named by the event, or
+          its name has no code and cannot be a key;
         - `ratio`: in the `labelled` form, its compact text would take more than
           `compactFieldsMaxRatio` times the UTF-8 bytes of its own text.
 
         `compactFieldsWhole()` returns the reason's name, and an empty string
         for an event written compact. Unset (the default), `encode()`
         writes no fields.
+
+        The reason is `labelValue` when:
+
+        - a decoded value differs from its text in the event;
+        - a value contains a line break, or a `"` followed by a space, a key and `|` or `=`;
+        - trim drops white space around a value that the labelled template does not keep;
+        - the timestamp written back in the launch's zone differs from its text;
+        - an AM or PM after a timestamp read on a 24-hour clock is on the other side of
+          noon from its hour.
 
     - names:
       - compactFieldsForm
@@ -339,41 +344,28 @@ unit:
           pairs separated by spaces, with `\` and `"` in a value escaped by a
           backslash, such as `"meta":"user::\"bob\""` with the separator `::`.
           A list is one pair for each of its values.
-        - **labelled**: in the compact text itself, with no record key, such as
-          `~(<id> <timestamp> DK|web-1 user|bob _|8f2a`. `<id>` is the id of the
-          template in its labelled encoding, and the event carries no other id. The
-          timestamp is there when the template has one. A name listed in
-          `run/fields/codes/label-codes.tsv` is written as its two-character code,
-          any other name in full, and each variable no field covers as `_`. A `|`
-          separates each name from its value. A value is in double quotes when it is
-          empty or contains white space, `"`, `=` or `|`.
-          With `compactFieldsJoin`, coded outputs of equal value share one pair
-          under a joined key, such as `C3+AE|4663`. A field `compactFieldsNamed`
-          lists is written as `Name=value`, such as `EventCode=4663`, when its value
-          needs no quotes.
+        - **labelled**: in the compact text itself, as `name|value` pairs with no record
+          key, such as `~(<id> <timestamp> DK|web-1 user|bob _|8f2a`.
 
-          The first time the output writes an event of a template, it writes the
-          template in its labelled encoding as a template record, under the same keys
-          and paths as any template record:
-          `{"templateHash":"<id>","templateEncoding":"labelled","template":[...],"timestampFormat":"<pattern>","timestampZone":"<zone>"}`.
-          The template's text and pair indexes rebuild the event's text from its
-          pairs, with any white space trim drops. `timestampFormat` is there when the
-          template contains the timestamp. `timestampZone` is there when the launch
-          reads timestamps in a zone other than UTC (`timestampZone`), and the
-          timestamp is written back in that zone. A template whose events are all
-          written whole sends no record.
+        The `labelled` form writes these names and values:
 
-          `<id>` is the first 10 base62 digits of the SHA-256 of the template, a line
-          feed and the format when there is one, and a line feed and the zone when
-          the record has one. This id differs from the template hash of a plain
-          compact event. Templates that differ only inside a named field's value
-          share one labelled template and id.
+        - A name listed in `run/fields/codes/label-codes.tsv` is written as its
+          two-character code, and any other name in full.
+        - A variable no field covers is written under `_`.
+        - A value is in double quotes when it is empty or contains white space, `"`, `=`
+          or `|`.
+        - `compactFieldsJoin` and `compactFieldsNamed` change how names that have a code are
+          written.
 
-          The outputs of `run/modules/output/event` write this record. The Filebeat
-          forwarder writes its own plain template record, so a Filebeat route takes
-          the `object` or `text` form. The launch stops when an output name is
-          `tenx_sourcetype` or `_`, has two characters and is not in the codes file,
-          or does not match `[A-Za-z_][A-Za-z0-9_./-]*`.
+        Before the first labelled event of a template, the output writes the template as a
+        template record with the same `<id>`. The record and an event's pairs give back the
+        event's text, including any white space `compactFieldsTrim` leaves out.
+
+        The Filebeat forwarder writes a plain template record, so a Filebeat route takes the
+        `object` or `text` form.
+
+        The launch stops when an output name is `tenx_sourcetype` or `_`, has two characters
+        and is not in the codes file, or does not match `[A-Za-z_][A-Za-z0-9_./-]*`.
 
     - names:
       - compactFieldsJoin
@@ -383,11 +375,12 @@ unit:
       defValue: false
       doc: |
         `true` writes coded outputs of equal value as one pair under a joined key,
-        such as `C3+AE|4663`, which a destination splits back into each name. An
-        output the labelled template does not place joins the first pair of equal
-        value in the event. Outputs the labelled template places share a pair only
-        when their values are the same fixed text of the template, such as
-        `AX+AC|Security`. Only the `labelled` form joins.
+        such as `C3+AE|4663`, which a destination splits back into each name. Only the
+        `labelled` form joins.
+
+        An output the labelled template does not place joins the first pair of equal
+        value in the event. Outputs it places share a pair only when their values are
+        the same fixed text of the template, such as `AX+AC|Security`.
 
     - names:
       - compactFieldsNamed
@@ -396,23 +389,19 @@ unit:
       required: false
       defValue: null
       doc: |
-        Field names separated by commas, such as `EventCode,LogonType`. The `labelled`
-        form writes each one as `Name=value`, such as `EventCode=4663`, instead of
-        `C3|4663`.
-
-        A Splunk search finds such a field with `TERM(EventCode=4663)` and `tstats count
-        where index=<index> by PREFIX(eventcode=)`.
+        Field names separated by commas. The `labelled` form writes each one as
+        `Name=value`, such as `EventCode=4663`, instead of `C3|4663`. Splunk finds it with
+        `TERM(EventCode=4663)` and `tstats count where index=<index> by PREFIX(eventcode=)`.
 
         The shipped configuration lists
         `EventCode,LogonType,Logon_Type,Status,SubStatus,AccessMask,TicketEncryptionType,TicketOptions`.
-        An empty value (`''`) writes every field under its code.
+        An empty list (`''`) writes every field under its code.
 
         The launch stops on a name that is not in `run/fields/codes/label-codes.tsv`, or
         that has a character other than letters, digits, `_` and `.`.
 
         A value that needs quotes keeps the code, such as `BG|"a b"`.
-        `compactFieldsJoin` never joins a listed field to another one. The `object` and
-        `text` forms ignore this option.
+        `compactFieldsJoin` never joins a listed field.
 
     - names:
       - compactFieldsKey
@@ -421,10 +410,10 @@ unit:
       required: false
       defValue: fields
       doc: |
-        The key of the record that holds the fields. An event whose record already
-        has a key of that name is written whole. The launch stops when `encode()`
-        itself adds one, as `encode("routeState")` adds `routeState`. The `labelled`
-        form uses no key.
+        The key of the record that holds the fields, which the `labelled` form does not
+        use. An event whose record already has a key of that name is written whole. The
+        launch stops when `encode()` itself adds one, as `encode("routeState")` adds
+        `routeState`.
 
     - names:
       - compactFieldsSeparator
@@ -453,16 +442,15 @@ unit:
       required: false
       defValue: 0
       doc: |
-        A number of 0 or above. In the `labelled` form, an event whose compact
-        text would take more than this share of its own text's size is written
-        whole. The sizes compared are the UTF-8 bytes of the compact event's
-        text, line prefix included, and of the event's own text; the template
-        record, written once per template, is not counted. For example, 0.65
-        writes an event compact only when its compact text is at most 65% of its
-        own size. Each event is decided on its own, as it is encoded.
+        In the `labelled` form, an event whose compact text would take more than this
+        share of its own text's size is written whole. For example, 0.65 writes an event
+        compact only when its compact text is at most 65% of its own size.
 
-        0 (the default) writes every event compact that can be. The launch stops
-        on a value above 0 in another `compactFieldsForm`.
+        Both sizes are in UTF-8 bytes. The compact size includes the line prefix but not
+        the template record.
+
+        0 (the default) writes every event compact that can be. The launch stops on a
+        value below 0, and on a value above 0 in another `compactFieldsForm`.
 
     - names:
       - compactFieldsIndexed
@@ -471,23 +459,22 @@ unit:
       required: false
       defValue: all
       doc: |
-        In the `labelled` form, the events of a selected template carry `!` right
-        after the template id, such as `~(<id>! DK|web-1 user|bob`. A destination
-        may index the pairs of a marked event as it stores it, and reads the pairs
-        of an unmarked event as it searches. The Splunk app indexes the pairs of a
-        marked event whose original sourcetype indexes fields when sent raw, as its
-        `tenx_indexed_sourcetypes` lookups list, so `tstats` reads them; it removes
-        the mark from any other event as it parses it and reads its pairs as it
-        searches.
+        In the `labelled` form, the events of a selected template carry `!` right after
+        the template id, such as `~(<id>! DK|web-1 user|bob`.
+
+        A destination may index a marked event's pairs as it stores it, and reads an
+        unmarked event's pairs as it searches.
 
         - **all** (the default): every labelled template.
-        - **json**: the templates with a field read from JSON text: by the json
-          reader, as a JSON object value of the kv reader, as a JSON object that
-          ends the text, or inside a JSON string.
+        - **json**: the templates with a field read from JSON text, also JSON in a string,
+          in a `kv` value or at the event's end.
         - **none**: no template.
 
-        The mark leaves the pairs and the template record as they are. The launch
-        stops on any other value.
+        The Splunk app keeps the mark only on an event whose original sourcetype indexes
+        fields when sent raw, as its `tenx_indexed_sourcetypes` lookups list, so `tstats`
+        reads that event's pairs.
+
+        The launch stops on any other value.
 
     - names:
       - compactFieldsDecode
@@ -533,14 +520,12 @@ unit:
       required: false
       defValue: true
       doc: |
-        `true` (the default) reads a JSON string value whose text is one JSON
-        object, or `name=value` pairs, as the fields inside it. Each field is
-        named by the string's name, `.` and its own name or JSON path, such as
-        `log.level` or `msg.user`, and the string itself is no field. A string
-        inside the inner JSON is one field, and so is a string in an array. A
-        string is read this way only where every event of the template reads it
-        the same way; otherwise it stays one field.
+        `true` (the default) reads a JSON string value whose text is one JSON object, or
+        `name=value` pairs, as the fields inside it. Each is named by the string's name,
+        `.` and its own name or JSON path, such as `log.level`.
 
-        `false` keeps each string value one field, as a destination that extracts
-        the raw JSON event at search time gives it, such as Splunk with
-        `KV_MODE = json`. This applies to every consumer of the fields.
+        A string inside the inner JSON or in an array stays one field. So does a string
+        that not every event of the template reads the same way.
+
+        `false` keeps each string value one field, as Splunk with `KV_MODE = json` gives
+        it at search time. This applies to every consumer of the fields.

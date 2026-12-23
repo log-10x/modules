@@ -2,7 +2,9 @@
 icon: material/greater-than
 ---
 
-On each Linux host, the Log10x add-on for the Splunk Universal Forwarder reads the application's log files with Fluent Bit and hands each line to a Receiver on the same host. The forwarder reads the compact events from the add-on and ships them to the Splunk indexers with its own outputs, buffering and retries. The add-on reads files only, and each line is one event unless its stanza sets `event_start`.
+On each Linux host, the Log10x add-on for the Splunk Universal Forwarder reads log files with Fluent Bit and hands each line to a Receiver on the same host. The forwarder takes the compact events and ships them with its own outputs.
+
+The add-on reads files only, and each line is one event unless its stanza sets `event_start`. It runs on Linux only. On Windows, use the [file relay](#file-relay).
 
 ## Architecture
 
@@ -33,23 +35,26 @@ graph LR
 ### Data Flow
 
 - 📝 **App Logs**: the application writes its logs to their usual location.
-- 🔌 **Add-on**: a modular input, a program the forwarder starts and reads events from. It runs Fluent Bit, which reads the files, keeps its position in each, and hands each line to the Receiver.
-- 🔟 **Receiver**: compacts each line and returns the compact event, and each new template, to the add-on.
-- 📤 **Splunk UF**: reads the compact events and template records from the add-on's output, Splunk's XML stream format for modular inputs, and forwards them with its outputs.
+- 🔌 **Add-on**: a program the forwarder starts. It runs Fluent Bit, which reads the files and hands each line to the Receiver.
+- 🔟 **Receiver**: takes the lines on a Unix socket or a port and returns compact events and new templates to the add-on on 127.0.0.1.
+- 📤 **Splunk UF**: takes the compact events and template records from the add-on and forwards them with its outputs.
 - 🔍 **Splunk Indexers**: the indexers receive the compact events over the standard S2S protocol.
+
+The add-on keeps a bounded buffer on disk, so that nothing is lost when the forwarder restarts.
 
 ### Why the Add-on?
 
 | Benefit | Description |
 |---------|-------------|
 | 🔧 **Standard UF** | The forwarder's own outputs, buffering and retries ship the events |
-| ➡️ **Direct** | Compact events reach the forwarder through the add-on's output, with no files in between |
+| ➡️ **Direct** | The add-on hands the compact events to the forwarder, with no second folder and nothing for the forwarder to monitor |
+| 💾 **Buffered** | Lines and compact events wait on disk, up to a limit, while a Receiver or the indexers are down |
 | 🔒 **Local Only** | The add-on listens on 127.0.0.1 only, the Receiver can take a Unix socket, and no token is involved |
 | 📦 **Deployment Server** | A deployment server pushes the add-on with its stanzas |
 
 ### When to Use
 
-This module suits Linux hosts where the Splunk Universal Forwarder reads log files. On Kubernetes, use the [Fluent Bit](../fluentbit/) or [OTel Collector](../otel-collector/) module instead.
+The add-on suits Linux hosts where the Splunk Universal Forwarder reads log files. Windows hosts take the [file relay](#file-relay). On Kubernetes, use the [Fluent Bit](../fluentbit/) or [OTel Collector](../otel-collector/) module instead.
 
 ??? tenx-keyfiles "Key Files"
 
@@ -71,7 +76,14 @@ This module suits Linux hosts where the Splunk Universal Forwarder reads log fil
 
     Create the `tenx_dml` index and a compact index of any name on the indexers. Step 5 sends each source to the compact index and the template records to `tenx_dml`.
 
-    Install the [Log10x App](https://doc.log10x.com/apps/receiver/compact/splunk/) on the search heads and on the instances that parse the events: the indexers, or the heavy forwarder the Universal Forwarder sends to. Its `tx` search macro expands compact events. On the parsing tier it sets each compact event's time from the compact text and keeps compact events up to 256 KB whole, where Splunk's default cuts an event at 10,000 bytes. On a tier without the app, an event keeps the time the add-on sends with it, the time the Receiver read from the event's text.
+    Install the [Log10x App](https://doc.log10x.com/apps/receiver/compact/splunk/) on:
+
+    - the search heads, where its `tx` search macro expands compact events
+    - the instances that parse the events: the indexers, or the heavy forwarder the Universal Forwarder sends to
+
+    On the parsing tier, the app sets each compact event's time from the compact text. It keeps compact events up to 256 KB whole, where Splunk's default cuts an event at 10,000 bytes.
+
+    Without the app there, an event keeps the time the add-on sends with it.
 
     !!! warning
 
@@ -88,14 +100,6 @@ This module suits Linux hosts where the Splunk Universal Forwarder reads log fil
 
     Install Log10x on the host ([Linux](https://doc.log10x.com/install/linux/)) and run a Receiver for each source, with the arguments the Log10x App needs and the source's field profile. Each Receiver returns its records to port 24225 on 127.0.0.1, where the add-on listens.
 
-    === "Port"
-
-        ```bash
-        tenx @run/input/forwarder/fluentbit @apps/receiver receiverOptimize true varMaxRecurIndexes 0 timestampZone UTC timestampMaxPerObject 1 groupJoinLines false fluentbitInputPort 24224 fluentbitOutputPort 24225 @run/fields/kubernetes-json.yaml
-        ```
-
-        Each Receiver takes a port of its own. The port accepts connections from other hosts as well. Port 24224 is also the default forward port of Fluentd and Fluent Bit, so where an agent on the host already holds it, the Receiver takes another port, and the source's stanza names it in step 5.
-
     === "Unix socket"
 
         ```bash
@@ -109,6 +113,14 @@ This module suits Linux hosts where the Splunk Universal Forwarder reads log fil
         ```
 
         `systemd-tmpfiles --create /etc/tmpfiles.d/tenx.conf` creates it the first time.
+
+    === "Port"
+
+        ```bash
+        tenx @run/input/forwarder/fluentbit @apps/receiver receiverOptimize true varMaxRecurIndexes 0 timestampZone UTC timestampMaxPerObject 1 groupJoinLines false fluentbitInputPort 24224 fluentbitOutputPort 24225 @run/fields/kubernetes-json.yaml
+        ```
+
+        Each Receiver takes a port of its own. The port accepts connections from other hosts as well. Port 24224 is also the default forward port of Fluentd and Fluent Bit, so where an agent on the host already holds it, the Receiver takes another port, and the source's stanza names it in step 5.
 
     The last argument names the source's [field profile](https://doc.log10x.com/run/transform/fields/). With it, the Receiver writes the event's fields into the compact text and keeps an event as its original text when compacting would save too little. A source with no profile leaves the argument out.
 
@@ -169,7 +181,9 @@ This module suits Linux hosts where the Splunk Universal Forwarder reads log fil
 
     The setting applies to everything the forwarder sends to that group. When an acknowledgement is lost, for example in an indexer restart, the forwarder sends the block again and its events are indexed twice.
 
-    The user the forwarder runs as reads the add-on's folder, runs `bin/tenx_pipe.sh`, and reads each log file. Where the forwarder runs as a user other than root, that user needs read on each log file and search on its folders, for example through the group `splunk` with modes `640` and `750`. A file it cannot read is not indexed, and Fluent Bit logs `read error, check permissions` with the file's path.
+    The user the forwarder runs as reads the add-on's folder, runs `bin/tenx_pipe.sh`, and reads each log file. A user other than root needs read on each log file and search on its folders, for example through the group `splunk` with modes `640` and `750`.
+
+    A file it cannot read is not indexed, and Fluent Bit logs `read error, check permissions` with the file's path.
 
 ??? tenx-step-config "Step 5: Add a stanza for each source"
 
@@ -181,7 +195,7 @@ This module suits Linux hosts where the Splunk Universal Forwarder reads log fil
 
     [tenx_pipe://app]
     path = /var/log/app/*.log
-    receiver = 24224
+    receiver = /run/tenx/app.sock
     index = <compact index>
     _meta = tenx_sourcetype::<original sourcetype>
     disabled = 0
@@ -190,18 +204,28 @@ This module suits Linux hosts where the Splunk Universal Forwarder reads log fil
     | Setting | Meaning |
     |---------|---------|
     | `path` | A file or a glob, as Fluent Bit's tail input reads it ([rules](https://docs.fluentbit.io/manual/data-pipeline/inputs/tail)). Each event's source is the file it was read from |
-    | `receiver` | The source's Receiver: its port, or the path of its socket. Default `24224` |
+    | `receiver` | The source's Receiver: the path of its socket, or its port. Default `24224` |
     | `index` | The compact index |
     | `_meta` | `tenx_sourcetype::` and the sourcetype the events have when sent raw, such as `XmlWinEventLog`. The app's `tx` macro reads it to apply that sourcetype's field extractions |
     | `event_start` | A regular expression that matches the first line of a multi-line event, such as `^\d{4}-\d{2}-\d{2} `. Fluent Bit joins each following line that does not match to the event before it |
-    | `start` | `end` or `head`: where the stanza's first start reads the files that already exist. Default `end` |
+    | `start` | Where the stanza's first start reads the files that already exist. `end`, the default, takes only lines written after the add-on starts; `head` reads the files from their start |
     | `host` | The host of each event. Default: the forwarder's host name |
 
-    The add-on gives each event the sourcetype `tenx_encoded`, the sourcetype the app expands. The template stanza sends the template records of every Receiver to `tenx_dml`, from which the app fills its KV Store. It also holds `buffer_limit`, `replay`, `port` and `fluentbit`, set out in `README/inputs.conf.spec`.
+    The add-on gives each event the sourcetype `tenx_encoded`, the sourcetype the app expands. The template stanza sends the template records of every Receiver to `tenx_dml`, from which the app fills its KV Store. These settings go in `[tenx_pipe://templates]` and apply to every source:
+
+    | Setting | Meaning |
+    |---------|---------|
+    | `buffer_limit` | The most each source's buffer, and the spool of events on their way to the forwarder, may hold on disk, such as `512M`. At the limit, the oldest records are dropped. Default `1G` |
+    | `replay` | Seconds of events the add-on sends again when the forwarder restarts while no indexer is connected. `0` sends none again. Default `5` |
+    | `port` | The port on 127.0.0.1 to which every Receiver returns its records. Default `24225` |
+    | `fluentbit` | The Fluent Bit executable. Default `/opt/fluent-bit/bin/fluent-bit` |
 
     Restart the forwarder, or let the deployment server push the app. One process serves every stanza. Fluent Bit keeps its position in each file and its buffer in the input's checkpoint folder, the folder splunkd keeps for its state, `$SPLUNK_HOME/var/lib/splunk/modinputs/tenx_pipe`.
 
-    **Switching a source from a monitor.** Remove the forwarder's monitor of the files and add the stanza in one restart. With `start = end`, the default, the lines written during the restart, after the monitor's last read and before Fluent Bit's first, are not indexed. With `start = head`, Fluent Bit reads the existing files from their start, so the lines the monitor already sent are indexed a second time, compact.
+    **Switching a source from a monitor.** Remove the forwarder's monitor of the files and add the stanza in one restart.
+
+    - With `start = end`, the lines written between the monitor's last read and Fluent Bit's first are not indexed.
+    - With `start = head`, the lines the monitor already sent are indexed a second time, compact.
 
     **Files read twice.** Two stanzas whose `path` matches the same file each read it, so each line of that file is indexed twice. The forwarder's own monitor of a file the add-on reads does the same.
 
@@ -209,13 +233,20 @@ This module suits Linux hosts where the Splunk Universal Forwarder reads log fil
 
     **Characters.** Control characters arrive as they are in the file. Bytes that are not valid UTF-8, and NUL, arrive as `\xHH` text, as the forwarder's file monitor writes them.
 
-    **Buffer.** While a Receiver is down, Fluent Bit keeps the lines in its buffer on disk, up to `buffer_limit` (default `1G`) for each source. When a buffer reaches its limit, Fluent Bit drops its oldest records and logs each dropped chunk with `evicted from output queue`. While no indexer is connected, the compact events wait in a spool in the checkpoint folder, up to the same limit. A full spool drops its oldest events, and the add-on logs `dropped the oldest <n> bytes of the spool`.
+    **Buffers.** Both are in the checkpoint folder, and `buffer_limit` caps each:
+
+    - Fluent Bit keeps the lines on their way to each Receiver in a buffer.
+    - The add-on writes each compact event and template record to a spool, and removes them after the forwarder has taken them.
+
+    A full buffer drops its oldest records. Fluent Bit then logs `evicted from output queue`, and the add-on logs `dropped the oldest <n> bytes of the spool`.
 
     **Invalid stanzas.** A stanza with an invalid setting is skipped, and the others run. The input stops only when no source stanza is valid or the template stanza is missing.
 
 ??? tenx-validate "Step 6: Check results"
 
-    Search the compact index through the app's `tx` macro, for example `` index=<compact index> `tx` ``. The events come back as their original text. A new template takes about a minute to reach the indexers, and the Log10x App loads new templates every 5 minutes, so its compact events can come back unexpanded for that much longer.
+    Search the compact index through the app's `tx` macro, for example `` index=<compact index> `tx` ``. The events come back as their original text.
+
+    A new template takes about a minute to reach the indexers, and the Log10x App loads new templates every 5 minutes. Until then, its compact events can come back unexpanded.
 
     The add-on's errors, such as a skipped stanza or a missing Fluent Bit, appear in the forwarder's `splunkd.log` as `ERROR ExecProcessor` lines that name `tenx_pipe.sh`. The forwarder also sends them to the `_internal` index:
 
@@ -225,17 +256,24 @@ This module suits Linux hosts where the Splunk Universal Forwarder reads log fil
 
 ??? tenx-recovery "Restarts and outages"
 
-    After a forwarder restart, Fluent Bit starts with the forwarder and reads on from its saved position in each file, so lines written while the forwarder was stopped are read then. Fluent Bit stops as soon as splunkd logs that it is shutting down, and at once when splunkd is killed. The records it had not yet written to the forwarder are sent at the next start. With the indexers reachable, a restart loses no line and indexes none twice. While the indexers are unreachable, the add-on holds the events on disk, up to `buffer_limit`. If the forwarder restarts before they are back, the add-on sends the events of the last seconds before the outage again (`replay`, 5 seconds by default). Within that limit no event is lost, and some are indexed twice.
+    **A forwarder restart.** Fluent Bit starts with the forwarder and reads on from its saved position in each file, so lines written while the forwarder was stopped are read then. With the indexers reachable, a restart loses no line and indexes none twice.
 
-    While a Receiver is stopped, Fluent Bit keeps the lines in its buffer and sends them on its retry schedule once the Receiver is back. The wait between tries grows, so their compact events can arrive minutes after the Receiver is back.
+    **An indexer outage.** The add-on holds the events on disk, up to `buffer_limit`. If the forwarder restarts before the indexers are back, the add-on sends the last seconds before the outage again (`replay`). Within the limit no event is lost, and some are indexed twice.
 
-    When the add-on's process stops, the forwarder starts it again after the `interval` of the `[tenx_pipe]` stanza, 10 seconds by default, and Fluent Bit reads on from its saved positions and buffer.
+    **A stopped Receiver.** Fluent Bit keeps the lines in its buffer and sends them on its retry schedule once the Receiver is back. The wait between tries grows, so their compact events can arrive minutes later.
+
+    **A stopped add-on.** The forwarder starts it again after the `interval` of the `[tenx_pipe]` stanza, 10 seconds by default, and Fluent Bit reads on from its saved positions and buffer.
 
 ??? tenx-rollback "Switching it off"
 
-    Set `disabled = 1` on a source's stanza and enable the forwarder's monitor of its files. That source stops once the forwarder reloads its inputs, and the other stanzas run on. Lines of that source still on their way to the forwarder at that moment are not indexed. The monitor reads on from the position it saved before the switch, so the lines the add-on sent since then are indexed a second time, raw.
+    Set `disabled = 1` on a source's stanza and enable the forwarder's monitor of its files. That source stops once the forwarder reloads its inputs, and the other stanzas run on.
+
+    - Lines of that source still on their way to the forwarder at that moment are not indexed.
+    - The monitor reads on from the position it saved before the switch, so the lines the add-on sent since then are indexed again, raw.
 
     To remove the add-on, delete the `TA-tenx-pipe` folder, restart the forwarder, then delete the checkpoint folder. Until the restart, the forwarder keeps trying to start the add-on and logs an error each time.
+
+    Then stop the Receivers and delete `/run/tenx` and `/etc/tmpfiles.d/tenx.conf`.
 
 ## File relay
 

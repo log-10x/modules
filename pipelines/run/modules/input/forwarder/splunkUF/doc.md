@@ -277,7 +277,7 @@ The add-on suits Linux hosts where the Splunk Universal Forwarder reads log file
 
 ## File relay
 
-In a **file relay**, [Fluent Bit + 10x](../fluentbit/) reads the application's log files in Folder A, filters and optionally compacts the events, and writes them to a second folder, Folder B. The Splunk Universal Forwarder ships Folder B to the Splunk indexers and keeps its own buffering, retries and timeouts.
+In a **file relay**, [Fluent Bit + 10x](../fluentbit/) reads the log files in Folder A, filters and optionally compacts the events, and writes them to Folder B. The Splunk Universal Forwarder ships Folder B to the indexers with its own buffering, retries and timeouts.
 
 | Benefit | Description |
 |---------|-------------|
@@ -294,7 +294,9 @@ tenx @run/input/forwarder/fluentbit @apps/receiver receiverOptimize true varMaxR
 
 **2. Write the processed events to Folder B.** Fluent Bit reads Folder A, hands each record to Log10x, and writes what comes back into Folder B.
 
-Each source's compact events go to a file of their own, one event per line. The template records go to another file, one JSON object per line. Fluent Bit runs as two processes, each with its own `storage.path`: the first reads Folder A, and the second takes the records back and writes them.
+Each source's compact events go to a file of their own, one event per line. The template records go to another file, one JSON object per line.
+
+Fluent Bit runs as two processes, each with its own `storage.path`: the first reads Folder A, and the second writes Folder B.
 
 ```ini title="fluent-bit.conf"
 [SERVICE]
@@ -381,15 +383,16 @@ The template records go to the `tenx_dml` index, from which the app fills its KV
 
 Where Universal Forwarders send to a heavy forwarder, the Receiver can run on the heavy forwarder's host, and the Universal Forwarders stay as they are. No HTTP Event Collector or token is involved.
 
-- The heavy forwarder parses the events with its add-ons and writes the chosen sourcetypes to its ingest actions file destination, one JSON line per event with its time, host, source, sourcetype and index.
-- Fluent Bit on the same host reads those files, hands each event to the Receiver, and writes what comes back to a second folder, again one JSON line per event.
-- The heavy forwarder reads that folder and sends the compact events to the indexers with its own outputs, each with the time, host, source and index it had.
+- The heavy forwarder parses the events with its add-ons and writes the chosen sourcetypes to its ingest actions file destination, one JSON line per event.
+- Fluent Bit on the same host reads those files, hands each event to the Receiver, and writes what comes back to a second folder.
+- The heavy forwarder reads that folder and sends the compact events to the indexers, each with the time, host, source and index it had.
 
 Every other event goes to the indexers unchanged. Because files sit between the heavy forwarder and the Receiver, a stopped or slow Receiver does not hold up the heavy forwarder.
 
 **1. Prerequisites.**
 
-- A heavy forwarder that parses the chosen sourcetypes, with the add-ons that parse them installed and the add-ons' inputs disabled. The file destination works on Splunk 9.4 through 10.6.
+- A heavy forwarder on Splunk 9.4 through 10.6, which the file destination needs.
+- On it, the add-ons that parse the chosen sourcetypes, with their inputs disabled.
 - On the heavy forwarder's host: Docker, for Fluent Bit and the Receiver, and Python 3.9 or later, for the clean-up job.
 
 **2. Write the chosen sourcetypes to a file destination.** In an app on the heavy forwarder, add the destination beside the existing `[tcpout]` groups, and route each chosen sourcetype to it:
@@ -513,7 +516,7 @@ Start the Fluent Bit that writes the second folder, then the Receiver and the Fl
 docker run -d --name tenx-fluentbit-back \
   -v /opt/tenx/fluent-bit-back:/fluent-bit/etc:ro -v /opt/tenx/fluent-bit-state:/opt/tenx/fluent-bit-state \
   -v /opt/tenx/compact:/opt/tenx/compact fluent/fluent-bit:5.1.5
-docker run -d --name tenx-receiver-win --network container:tenx-fluentbit-back log10x/edge-10x:1.1.183 \
+docker run -d --name tenx-receiver-win --network container:tenx-fluentbit-back log10x/edge-10x:1.1.185 \
   @run/input/forwarder/fluentbit @apps/receiver receiverOptimize true varMaxRecurIndexes 0 timestampZone UTC \
   timestampMaxPerObject 1 groupJoinLines false fluentbitInputPort 24224 fluentbitOutputHost 127.0.0.1 \
   fluentbitOutputPort 24225 fluentbitInputMessageField event @run/fields/windows-security-xml.yaml
@@ -524,7 +527,7 @@ docker run -d --name tenx-fluentbit --network container:tenx-fluentbit-back \
 
 The Receiver and the Fluent Bit that reads the files run in the network of `tenx-fluentbit-back`, so restart both whenever it restarts.
 
-The last argument, `@run/fields/windows-security-xml.yaml`, is the field profile of the source. With it, the Receiver writes each event's fields into its compact text as `key|value` pairs, the labelled form. The add-on's searches, event types and data models then read the fields the profile writes from the event as indexed.
+The last argument, `@run/fields/windows-security-xml.yaml`, is the field profile of the source. With it, the Receiver writes each event's fields into its compact text as `key|value` pairs. The add-on's searches, event types and data models read those fields from the event as indexed.
 
 Each Receiver takes the profile of its own source. The labelled [field profiles](https://doc.log10x.com/run/transform/fields/) are:
 
@@ -534,11 +537,13 @@ Each Receiver takes the profile of its own source. The labelled [field profiles]
 - `fortigate.yaml`: FortiGate
 - `kubernetes-json.yaml`: Kubernetes JSON logs
 
-`windows-security-classic.yaml` writes each line of the message under its section and key, such as `Subject.Account_Name` for the account name under `Subject:`. The Log10x App's search-time rules give the event the fields Splunk and the Windows add-on give its raw text. An event with a value that runs over several lines, such as a list of privileges, is sent whole.
+`windows-security-classic.yaml` names each field by its section and key, such as `Subject.Account_Name` for the account name under `Subject:`. The Log10x App's search-time rules give the event the fields Splunk and the Windows add-on give its raw text.
+
+An event with a value that runs over several lines, such as a list of privileges, is sent whole.
 
 `timestampZone UTC` reads a timestamp with no zone in its text as UTC. For a source that writes local time, such as a FortiGate set to its local zone, give the zone of the source instead, for example `timestampZone America/New_York`.
 
-The Receiver writes the zone into the source's template records, and `tx` rebuilds the timestamp text in that zone. The zone applies to every source of the Receiver, so sources in different zones each go to a Receiver of their own, routed as in step 6.
+The zone applies to every source of the Receiver, and `tx` rebuilds the timestamp text in it. Sources in different zones each go to a Receiver of their own, routed as in step 6.
 
 **4. Read the second folder on the heavy forwarder.** Install the Log10x App's `_indexers` package on the heavy forwarder (see [What to Install on Each Tier](https://github.com/log-10x/splunk-app/blob/main/tenx-for-splunk/README.md#what-to-install-on-each-tier)).
 
@@ -556,7 +561,7 @@ index = tenx_dml
 crcSalt = <SOURCE>
 ```
 
-Restart the heavy forwarder. On every file under `/opt/tenx/compact/events/`, the app's rule `tenx-record-unwrap` gives each event the time, host, source and index its line holds, sets `tenx_sourcetype` to its original sourcetype, and makes the compact text the event. The `index` above applies only to a line that names none.
+Restart the heavy forwarder. Each event under `/opt/tenx/compact/events/` takes the time, host, source and index its line holds, and `tenx_sourcetype` holds its original sourcetype. The `index` above applies only to a line that names none.
 
 For data models, add this line to `local/props.conf` of the Log10x App on the heavy forwarder. Each compact event is then indexed under its original sourcetype, with the fields its Receiver's profile writes:
 
@@ -567,13 +572,13 @@ TRANSFORMS-tenx_type = tenx-original-sourcetype
 
 Turn it on only where every Receiver runs a field profile, as [Compact Events Under the Original Sourcetype](https://github.com/log-10x/splunk-app/blob/main/tenx-for-splunk/README.md#compact-events-under-the-original-sourcetype) describes.
 
-`crcSalt = <SOURCE>` makes the heavy forwarder read a file even when its first 256 bytes match those of a file it has already read, as two compact files can. Set it before the first file is read, because changing it later makes the heavy forwarder read every file again.
+`crcSalt = <SOURCE>` makes the heavy forwarder read a compact file even when a file it has already read begins with the same 256 bytes. Set it before the first file is read, because changing it later makes the heavy forwarder read every file again.
 
 For a second folder elsewhere, see [Receiver Beside a Heavy Forwarder](https://github.com/log-10x/splunk-app/blob/main/tenx-for-splunk/README.md#receiver-beside-a-heavy-forwarder) in the app's README.
 
 **5. Set up the indexers and the search head.** On the indexers, create the compact indexes and `tenx_dml`.
 
-The indexers need nothing else from Log10x, because the heavy forwarder sends them parsed events. On the search head, install the Log10x App and the add-ons. Also create `tenx_dml` where the search head's own events are indexed, since the app writes copies of the templates there.
+The indexers need nothing else from Log10x. On the search head, install the Log10x App and the add-ons. Also create `tenx_dml` where the search head's own events are indexed, since the app writes copies of the templates there.
 
 Create the indexes the events go to and restart the indexers before the first event is sent. The search below returns no row once every indexer has loaded them.
 
@@ -584,11 +589,14 @@ index=_internal sourcetype=splunkd component=IndexerService "unconfigured/disabl
 **6. Choose the sourcetypes.** Each sourcetype needs the following on the heavy forwarder's host.
 
 - On the heavy forwarder: a stanza in `props.conf` that names the route, and a monitor of its folder in `/opt/tenx/compact/events`.
-- In Fluent Bit: a `tail` input on its folder, a `forward` output to a Receiver of its own on a port of its own, and a `file` output for its tag.
+- In Fluent Bit: a `tail` input on its folder, and a `file` output for its tag.
+- A Receiver of its own on a port of its own, and a `forward` output to it in Fluent Bit.
 
 A Windows Universal Forwarder's event log input gives the sourcetype `XmlWinEventLog:Security`, which the Windows add-on renames to `XmlWinEventLog` on the heavy forwarder. Give `[XmlWinEventLog:Security]` the same `TRANSFORMS-zzz_tenx` line. Classic text events take it on `[WinEventLog:Security]`.
 
-The route goes on the sourcetype the heavy forwarder receives, because Splunk picks the `props.conf` stanza before an add-on renames the sourcetype. The FortiGate add-on renames `fgt_log` to `fortigate_traffic` and its siblings, so the line goes on `[fgt_log]`. The file destination writes the renamed sourcetype, so the `tail` input reads `sourcetype=fortigate_traffic`.
+The route goes on the sourcetype the heavy forwarder receives, before an add-on renames it. The FortiGate add-on renames `fgt_log` to `fortigate_traffic` and its siblings, so the line goes on `[fgt_log]`.
+
+The file destination writes the renamed sourcetype, so the `tail` input reads `sourcetype=fortigate_traffic`.
 
 **Several sources of one sourcetype.** Windows Security and Sysmon events both have the sourcetype `XmlWinEventLog`, so the file destination writes them to one folder, yet each takes the profile of its own source.
 
@@ -627,7 +635,7 @@ In the first `fluent-bit.conf`, a `rewrite_tag` filter gives each source a tag o
     Retry_Limit  False
 ```
 
-The last field of each rule, `false`, removes the event from its first tag, so a Security or Sysmon event goes only to its Receiver. An event of any other source, for example `XmlWinEventLog:System`, keeps its first tag. It goes straight to the Fluent Bit that writes the second folder, which writes it unchanged.
+The last field of each rule, `false`, sends a Security or Sysmon event only to its Receiver. An event of any other source, for example `XmlWinEventLog:System`, goes straight to the Fluent Bit that writes the second folder, which writes it unchanged.
 
 Start the second Receiver as in step 3, named `tenx-receiver-sysmon`, with `fluentbitInputPort 24234` and `@run/fields/sysmon.yaml` as its last argument. In the second Fluent Bit, replace the `file` output of the events with one that takes all three tags:
 
@@ -641,11 +649,13 @@ Start the second Receiver as in step 3, named `tenx-receiver-sysmon`, with `flue
     Retry_Limit  False
 ```
 
-`Format out_file` writes each record on one line after its tag and time, and the app's rule `tenx-relay-line` reads that line before `tenx-record-unwrap` does. An event that went straight to the second Fluent Bit is indexed with its raw text, and `tx` returns it with the compact events.
+Keep `Format out_file` here: the app reads the tag and time it writes before each record. An event that went straight to the second Fluent Bit is indexed with its raw text, and `tx` returns it with the compact events.
 
 **7. Check that it works.** Send a sample of the source a second time into a baseline index that the route does not take.
 
-For example, read a copy of a file through a second monitor stanza with `crcSalt = <SOURCE>`. About a minute later, once the templates are in the KV store and the next knowledge bundle has taken them to the indexers, count the events of both indexes on the search head. Then compare the text and time of every event:
+For example, read a copy of a file through a second monitor stanza with `crcSalt = <SOURCE>`.
+
+Wait about a minute, until the templates are in the KV store and on the indexers. Then count the events of both indexes on the search head, and compare the text and time of every event:
 
 ```spl
 | tstats count where (index=<baseline index> OR index=<index>) host=<host> by index sourcetype
@@ -655,7 +665,9 @@ For example, read a copy of a file through a second monitor stanza with `crcSalt
 | multisearch [search index=<baseline index> host=<host> | eval arm="raw", m=md5(_raw . strftime(_time, "%s.%6N")) | fields arm m] [search index=<index> host=<host> `tx` | eval arm="10x", m=md5(_raw . strftime(_time, "%s.%6N")) | fields arm m] | stats count(eval(arm="raw")) as raw count(eval(arm="10x")) as tenx by m | stats sum(raw) as raw_events sum(tenx) as tenx_events sum(eval(min(raw,tenx))) as equal sum(eval(if(tenx>raw,tenx-raw,0))) as doubled sum(eval(if(raw>tenx,raw-tenx,0))) as lost
 ```
 
-When every event arrived once with its text and time unchanged, `equal` is the same as both counts, and `doubled` and `lost` are 0. Before the templates reach the indexers, compact events come back unexpanded with `tenx_expand_refused` set to `no-template`, and every event counts as both doubled and lost.
+When every event arrived once with its text and time unchanged, `equal` is the same as both counts, and `doubled` and `lost` are 0.
+
+Before the templates reach the indexers, compact events come back unexpanded with `tenx_expand_refused` set to `no-template`. Every event then counts as both doubled and lost.
 
 **8. Delete the files that have been read.** Neither Splunk nor Fluent Bit deletes them.
 
@@ -734,7 +746,11 @@ The job signs in to Splunk as the user `tenx_cleanup`, whose role has the one ca
 
 Start the second Receiver as in step 3, named `tenx-receiver-win-2` and with `fluentbitInputPort 24227`.
 
-**The heavy forwarder's own rules** apply before compaction: the file holds each event as its `SEDCMD`, `_raw` masks and other index-time rules left it. Events a `nullQueue` filter drops are not written. Fields that one of the heavy forwarder's own rules writes with `WRITE_META` are not on the compact events.
+**The heavy forwarder's own rules** apply before compaction:
+
+- The file holds each event as its `SEDCMD`, `_raw` masks and other index-time rules left it.
+- Events a `nullQueue` filter drops are not written.
+- Fields that one of its own rules writes with `WRITE_META` are not on the compact events.
 
 **A source that can be read only once**, such as an event log channel, gets its baseline from a clone on the heavy forwarder:
 
@@ -743,7 +759,9 @@ Start the second Receiver as in step 3, named `tenx-receiver-win-2` and with `fl
 INGEST_EVAL = $pd:_destinationKey$=if(index=="<index>" AND isnull(tenx_sourcetype), "rfs:tenx", null()), $pd:_doRouteClone$=if(index=="<index>" AND isnull(tenx_sourcetype), "true", null())
 ```
 
-The heavy forwarder writes each event to the file and also sends it to the indexers raw, both copies in the index the Universal Forwarder gave it. In the searches of step 7, read the raw copies with `index=<index> NOT sourcetype::tenx_*` and the compact ones with `index=<index>` before `` `tx` ``.
+The heavy forwarder writes each event to the file and also sends it to the indexers raw, both copies in the index the Universal Forwarder gave it.
+
+In the searches of step 7, read the raw copies with `index=<index> NOT sourcetype::tenx_*` and the compact ones with `index=<index>` before `` `tx` ``.
 
 A sender pointed at a Fluent Bit HEC input in front of the Receiver is compacted. A source that posts straight to Splunk's own HEC endpoint is not compacted.
 
@@ -751,7 +769,7 @@ With indexer acknowledgement on the heavy forwarder's output to the indexers (`u
 
 After a Receiver is stopped and started, Fluent Bit sends the records that waited on its retry schedule. The wait between tries grows, so their compact events can arrive minutes after the Receiver is back.
 
-Each Receiver reads up to 2 MB a second by default (`forwarderInputBytesLimit`), and records that arrive faster wait in Fluent Bit's buffer on disk. For a sourcetype that sends more, raise the limit, set it to 0 for no byte limit, or add Receivers as above.
+Each Receiver reads up to 2 MB a second by default (`forwarderInputBytesLimit`), and records that arrive faster wait in Fluent Bit's buffer on disk. For more, raise the limit, set it to 0 for no byte limit, or add Receivers as above.
 
 **Switching it off.** Remove the `TRANSFORMS-zzz_tenx` lines from the heavy forwarder's `props.conf` and restart it. The chosen sourcetypes then go to the indexers raw, and no new file reaches `/opt/tenx/rfs`.
 

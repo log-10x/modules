@@ -337,8 +337,6 @@ chown -R "$(stat -c %U:%G /opt/splunkforwarder/var)" /opt/splunkforwarder/etc/ap
 
 The template records go to the `tenx_dml` index, from which the app fills its KV Store. Before the forwarder starts sending, create both indexes, `tenx_dml` and the compact index, where the events are indexed.
 
-The forwarder reads a file once it holds at least 256 bytes. A compact file that stays smaller is forwarded after it grows past that size.
-
 **4. Install the Log10x App** as in step 1 of the [setup](#setup).
 
 ## Receiver beside a heavy forwarder
@@ -634,9 +632,13 @@ Set `<minutes>` above the longest time the Receivers may be stopped, because a f
 The second folder takes a job of its own, which deletes a file only when the heavy forwarder reports it as finished reading and it has not changed for `<minutes>` minutes:
 
 ```sh title="/opt/tenx/compact-clean.sh"
-curl -sk -K /opt/tenx/splunk-auth \
-  "https://localhost:8089/services/admin/inputstatus/TailingProcessor:FileStatus?output_mode=json" |
-  python3 -c 'import json, sys
+status=$(curl -skf -K /opt/tenx/splunk-auth "https://localhost:8089/services/admin/inputstatus/TailingProcessor:FileStatus?output_mode=json") || {
+  m="The clean-up deleted nothing: Splunk refused the login in /opt/tenx/splunk-auth or did not answer on port 8089."
+  echo "$m" >&2
+  logger -t tenx-compact-clean "$m" 2>/dev/null
+  exit 1
+}
+printf '%s' "$status" | python3 -c 'import json, sys
 for path, status in json.load(sys.stdin)["entry"][0]["content"]["inputs"].items():
     if status.get("type") == "finished reading":
         print(path)' > /opt/tenx/compact-finished.txt
@@ -648,7 +650,31 @@ find /opt/tenx/compact -type f -mmin +"$MINUTES" | grep -Fx -f /opt/tenx/compact
 */10 * * * * root MINUTES=<minutes> sh /opt/tenx/compact-clean.sh
 ```
 
-`/opt/tenx/splunk-auth` is a file that only root can read, holding the heavy forwarder's admin login for curl: `user = "admin:<password>"`. A file of the second folder deleted before the heavy forwarder has read it is lost.
+The job signs in to Splunk as the user `tenx_cleanup`, whose role has the one capability `list_inputs`. When Splunk refuses that login, the job deletes nothing and writes a line to the system log.
+
+??? tenx-config "Create the user and store its login"
+
+    Run this block as root in your own terminal, in `bash`. It asks for the heavy forwarder's admin password, creates the user with a generated password, and does not store the admin password.
+
+    ```bash
+    (
+      unset P N D; S=https://localhost:8089/services
+      printf 'Splunk admin password: '; read -rs P; echo
+      api() { printf 'user = "admin:%s"\n%s\n' "$(printf '%s' "$P" | sed 's/[\\"]/\\&/g')" "$D" | curl -skf -o /dev/null -K - "$@"; }
+      api $S/authentication/current-context || { echo "Nothing was changed: Splunk refused the admin password or did not answer on port 8089. Run this again."; exit 1; }
+      N="Tx1-$(head -c 30 /dev/urandom | base64 | tr -d '+/=\n')"
+      api -X DELETE $S/authentication/users/tenx_cleanup
+      api -d name=tenx_cleanup $S/authorization/roles
+      if api -d capabilities=list_inputs $S/authorization/roles/tenx_cleanup \
+        && D="data = \"password=$N\"" && api -d name=tenx_cleanup -d roles=tenx_cleanup $S/authentication/users && D= \
+        && install -m 600 -o root /dev/null /opt/tenx/splunk-auth && printf 'user = "tenx_cleanup:%s"\n' "$N" > /opt/tenx/splunk-auth \
+        && curl -skf -o /dev/null -K /opt/tenx/splunk-auth 'https://localhost:8089/services/admin/inputstatus/TailingProcessor:FileStatus?output_mode=json'
+      then echo "Splunk accepts the login of tenx_cleanup; it is stored."
+      else D=; rm -f /opt/tenx/splunk-auth; api -X DELETE $S/authentication/users/tenx_cleanup; api -X DELETE $S/authorization/roles/tenx_cleanup; echo "No login was stored: Splunk did not create the user tenx_cleanup or refused its login. Run this again."; fi
+    )
+    ```
+
+    The login of `tenx_cleanup` goes to `/opt/tenx/splunk-auth`, which only root can read. To replace it, run the block again.
 
 **Several Receivers for one sourcetype.** List the Receivers in an upstream file in `/opt/tenx/fluent-bit`, and in the sourcetype's `forward` output, replace `Host` and `Port` with `Upstream /fluent-bit/etc/receivers-win.conf`:
 
@@ -691,5 +717,26 @@ Each Receiver reads up to 2 MB a second by default (`forwarderInputBytesLimit`),
 **Switching it off.** Remove the `TRANSFORMS-zzz_tenx` lines from the heavy forwarder's `props.conf` and restart it. The chosen sourcetypes then go to the indexers raw, and no new file reaches `/opt/tenx/rfs`.
 
 Once the files in `/opt/tenx/compact/events` stop changing and the heavy forwarder reports them as finished reading, stop Fluent Bit and the Receivers.
+
+??? tenx-rollback "Remove the clean-up job and its user"
+
+    Run this block as root in your own terminal, in `bash`, once the files are read. It asks for the heavy forwarder's admin password and removes the user and the role.
+
+    ```bash
+    (
+      unset P N D; S=https://localhost:8089/services
+      printf 'Splunk admin password: '; read -rs P; echo
+      api() { printf 'user = "admin:%s"\n%s\n' "$(printf '%s' "$P" | sed 's/[\\"]/\\&/g')" "$D" | curl -skf -o /dev/null -K - "$@"; }
+      api $S/authentication/current-context || { echo "Nothing was changed: Splunk refused the admin password or did not answer on port 8089. Run this again."; exit 1; }
+      api -X DELETE $S/authentication/users/tenx_cleanup; api -X DELETE $S/authorization/roles/tenx_cleanup
+      if api $S/authentication/users/tenx_cleanup || api $S/authorization/roles/tenx_cleanup; then echo "The user or the role tenx_cleanup is still there. Run this again."; else echo "The user and the role tenx_cleanup are removed."; fi
+    )
+    ```
+
+    Then delete the job and the stored login:
+
+    ```bash
+    rm -f /etc/cron.d/tenx-rfs /opt/tenx/compact-clean.sh /opt/tenx/compact-finished.txt /opt/tenx/splunk-auth
+    ```
 
 Keep the Log10x App on the search head for the compact events already indexed. A `tx` search over an index that also holds raw events warns that it leaves them out. Name them in the app's `tenx-raw-events` macro to return both.

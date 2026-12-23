@@ -312,7 +312,7 @@ unit:
         - `labelValue`: in the `labelled` form, a decoded value differs from its text
           in the event, trim drops white space around a value that the labelled
           template does not keep, a value contains a line break or a `"` followed by a
-          space, a key and `=`, the timestamp written back in the launch's zone
+          space, a key and `|` or `=`, the timestamp written back in the launch's zone
           differs from its text, or an AM or PM after a timestamp read on a 24-hour
           clock is on the other side of noon from its hour;
         - `listValue`: in the `labelled` form, an output has more than one value;
@@ -348,7 +348,9 @@ unit:
           separates each name from its value. A value is in double quotes when it is
           empty or contains white space, `"`, `=` or `|`.
           With `compactFieldsJoin`, coded outputs of equal value share one pair
-          under a joined key, such as `C3+AE|4663`.
+          under a joined key, such as `C3+AE|4663`. A field `compactFieldsNamed`
+          lists is written as `Name=value`, such as `EventCode=4663`, when its value
+          needs no quotes.
 
           The first time the output writes an event of a template, it writes the
           template in its labelled encoding as a template record, under the same keys
@@ -386,6 +388,27 @@ unit:
         value in the event. Outputs the labelled template places share a pair only
         when their values are the same fixed text of the template, such as
         `AX+AC|Security`. Only the `labelled` form joins.
+
+    - names:
+      - compactFieldsNamed
+      description: the coded compactFields outputs the labelled form writes as Name=value
+      type: string
+      required: false
+      defValue: null
+      doc: |
+        Output names from `run/fields/codes/label-codes.tsv`, separated by commas. In the `labelled` form,
+        each is written as its full name, `=` and its value, such as `EventCode=4663`,
+        instead of `C3|4663`. Splunk indexes that text as one word, so
+        `TERM(EventCode=4663)` and `PREFIX(eventcode=)` find it.
+
+        A value that needs quotes keeps the code, such as `BG|"a b"`. A listed output
+        never shares a pair with another one, so `compactFieldsJoin` does not apply to
+        it. A listed name the events do not have changes nothing.
+
+        The launch stops on a name that is not in the codes file. An empty text
+        writes every output under its code. The other forms ignore this option.
+
+        For example: `EventCode,LogonType`
 
     - names:
       - compactFieldsKey

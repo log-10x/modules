@@ -51,11 +51,10 @@ graph LR
 
 ??? tenx-deploy "Step 2: Install the add-on"
 
-    <!-- The download command of the archive goes here. -->
-
-    Extract the add-on's archive into the forwarder's apps folder, as the user the forwarder runs as:
+    Download the add-on and extract it into the forwarder's apps folder, as the user the forwarder runs as:
 
     ```bash
+    curl -LO https://github.com/log-10x/pipeline-releases/releases/download/<version>/TA-tenx-pipe-<version>-linux-x86_64.tar.gz
     tar -xzf TA-tenx-pipe-<version>-linux-x86_64.tar.gz -C "$SPLUNK_HOME/etc/apps"
     ```
 
@@ -99,11 +98,11 @@ graph LR
     | Name | Meaning | Default |
     |------|---------|---------|
     | `path` | An absolute file path, or a pattern with `*`, `?` or `[..]` | Required. With `format = rfs`, the files under `/opt/tenx/rfs` |
-| `format` | `text`, or `rfs` for the files of a [heavy forwarder](#receiver-beside-a-heavy-forwarder) | `text` |
+    | `format` | `text`, or `rfs` for the files of a [heavy forwarder](#receiver-beside-a-heavy-forwarder) | `text` |
     | `index` | The index for the compact events | The forwarder's default index |
     | `host` | The host of each event | The forwarder's host name |
     | `start` | Where the first start reads existing files: `end` or `head` | `end`. With `format = rfs`, `head` |
-| `read_limit` | The most bytes read from the files in a second, such as `20M`. `0` sets no limit | `2M` |
+    | `read_limit` | The most bytes read from the files in a second, such as `20M`. `0` sets no limit | `2M` |
     | `event_start` | A Java regular expression found in the first line of each event. Other lines join the event before them | Each line is an event |
     | `fields` | The source's [field profile](https://doc.log10x.com/run/transform/fields/), such as `sysmon` | None |
 
@@ -229,7 +228,7 @@ The add-on keeps its read positions, and the events that wait for the forwarder,
 
 - **Restart:** the add-on goes on from its saved positions. No line is lost, and lines being sent at that moment can arrive twice.
 - **Restart while the indexer is unreachable:** no line is lost, and some of the last lines can arrive twice.
-- **Hard kill:** no line is lost, and some of the last lines can arrive twice.
+- **Hard kill:** the lines of the last `replay` seconds are sent again. On a slow link, raise `replay`, or older lines can be lost.
 - **Indexer outage:** events wait on disk. At `buffer_limit` the add-on stops reading, and it goes on when there is room.
 - **HTTP output:** with `[httpout]` the add-on does not see an outage, so events do not wait on its disk.
 
@@ -237,6 +236,8 @@ The add-on keeps its read positions, and the events that wait for the forwarder,
 
 - Each source stanza runs its own engine, with a heap of up to 1 GB. A stanza can match many files.
 - A file that two stanzas match is indexed twice.
+- The forwarder must log at the level `INFO`, its default. The add-on learns from `splunkd.log` where the forwarder sends.
+- The forwarder must connect to its indexers directly. Through a SOCKS proxy the add-on sees no connection, and the events wait on disk.
 - Symbolic links that `path` matches are followed. Anyone who can create files there can have any file the forwarder's user can read sent to Splunk.
 - A file created and renamed within a second, or while the forwarder is stopped, is not read unless `path` matches its new name.
 - Lines written to a renamed file more than a minute after its last write are not read, unless `path` matches its new name.

@@ -781,6 +781,49 @@ test('an input that cannot start ends the engines it started', { skip: !linux, t
   assert.deepEqual(left, []);
 });
 
+test('an engine in another PID namespace is left alone', { skip: !linux }, async () => {
+  const f = await forwarder();
+  const other = spawn('/bin/sh', ['-c', 'while :; do sleep 0.1; done', 'tenx', 'splunkUFSettings', join(f.ckpt, 'a', 'engine.conf')], { stdio: 'ignore' });
+  const env = commands([], { readlink: `[ "$1" = /proc/${other.pid}/ns/pid ] && { echo 'pid:[1]'; exit; }\nexec /usr/bin/readlink "$@"` });
+  const p = await f.start(3000, {}, undefined, undefined, {}, env);
+  await p.stop();
+  f.close();
+  assert.equal(other.exitCode ?? other.signalCode, null);
+  other.kill('SIGKILL');
+  assert.ok(p.numbers().length > 10, p.err());
+});
+
+test('a file system without locks is named', { skip: !linux }, async () => {
+  const f = await forwarder();
+  const p = await f.start(0, {}, QUIET, undefined, {}, commands([], { flock: 'exit 71' }));
+  await p.closed;
+  f.close();
+  assert.match(p.err(), /needs a file system with file locks/);
+});
+
+test('the addresses of the indexers outlast their lines in splunkd.log', { skip: !linux }, async () => {
+  const f = await forwarder();
+  const p = await f.start(9000);
+  await wait(5000);
+  await p.stop();
+  writeFileSync(join(f.logs, 'splunkd.log'), 'a later line\n');
+  const q = await f.start(4000);
+  await q.stop();
+  f.close();
+  assert.ok(q.numbers().length > 10);
+});
+
+test('a gate that stays closed is reported', { skip: !linux }, async () => {
+  const f = await forwarder();
+  f.drop();
+  const p = await f.start(110000, {}, QUIET);
+  assert.doesNotMatch(p.err(), /no working connection/);
+  await wait(20000);
+  await p.stop();
+  f.close();
+  assert.match(p.err(), new RegExp(`no working connection to an indexer for 2 minutes.*127\\.0\\.0\\.1:${f.port}`));
+});
+
 test('the engine gets the read limit of its stanza', { skip: !linux }, async () => {
   const f = await forwarder();
   const p = await f.start(1000, {}, QUIET, { path: '/var/log/a.log', read_limit: '20M' });

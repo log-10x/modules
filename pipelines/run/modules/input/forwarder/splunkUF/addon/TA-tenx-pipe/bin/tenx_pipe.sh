@@ -83,8 +83,12 @@ die() {
 	stop_engines $STARTED
 	exit 1
 }
-# ours <pid>: whether the process runs and is an engine of this input
-ours() { { tr '\0' ' ' < "/proc/$1/cmdline" | grep -qF "splunkUFSettings $CKPT/"; } 2>/dev/null; }
+# ours <pid>: whether the process runs and is an engine of this input. A host also sees the processes
+# of its containers, where another forwarder can have the same folders.
+ours() {
+	[ -O "/proc/$1" ] && [ "$(readlink "/proc/$1/ns/pid")" = "$(readlink /proc/$$/ns/pid)" ] || return
+	{ tr '\0' ' ' < "/proc/$1/cmdline" | grep -qF "splunkUFSettings $CKPT/"; } 2>/dev/null
+}
 # stop_engines <pid>...: SIGTERM lets an engine write the lines it has read. They then have five
 # seconds together.
 stop_engines() {
@@ -98,7 +102,7 @@ stop_engines() {
 }
 
 MISSING=
-for tool in awk cat cut flock grep head id ls mkdir mktemp mv rm sed sleep tail tr wc; do
+for tool in awk cat cut flock grep head id ls mkdir mktemp mv readlink rm sed sleep tail tr wc; do
 	command -v "$tool" >/dev/null 2>&1 || MISSING="$MISSING $tool"
 done
 [ -z "$MISSING" ] || die "this host lacks commands the input needs:$MISSING"
@@ -117,7 +121,12 @@ COMPLETE=
 # Two instances would read the same files and write to the same spool.
 ( mkdir -p "$CKPT" && : >> "$CKPT/.lock" ) 2>/dev/null || die "cannot write to $CKPT"
 exec 9>> "$CKPT/.lock"
-flock -w 30 9 || die "another instance of this input runs on $CKPT"
+flock -w 30 9
+case $? in
+0) ;;
+1) die "another instance of this input runs on $CKPT" ;;
+*) die "cannot lock $CKPT/.lock; the input needs a file system with file locks" ;;
+esac
 LEFT=
 for f in $(grep -laF "$CKPT/" /proc/[0-9]*/cmdline 2>/dev/null); do
 	p=${f#/proc/}; p=${p%/cmdline}
@@ -162,7 +171,7 @@ export TENX_DRAIN_TIMEOUT_MS=3000
 #                       new splunkd starts from this place, $REPLAY seconds before it was seen to
 #                       be down
 # In $CKPT:
-#   .run                "<splunkd> <time it started> $KIND" of the last run
+#   .run                "<splunkd> <time it started> $KIND" of the last run, then $INDEXERS
 LOGS="${SPLUNK_HOME:-$BIN/../../../..}/var/log/splunk"
 PIECE=$((LIMIT / 8)); [ "$PIECE" -gt 16777216 ] && PIECE=16777216
 # The events go to file descriptor 4, so that a copy can return its count on stdout.
@@ -237,9 +246,10 @@ save() {
 }
 # save_run: writes .run once the places of all stanzas are saved
 save_run() {
-	[ "$RUN_SAVED" = "$RUN $BEGAN $KIND" ] && return
+	NEW="$RUN $BEGAN $KIND$NL$INDEXERS"
+	[ "$RUN_SAVED" = "$NEW" ] && return
 	for s in $SOURCES; do eval "[ -n \"\$SAVED_$s\" ]" || return; done
-	put "$CKPT/.run" "$RUN $BEGAN $KIND" && RUN_SAVED="$RUN $BEGAN $KIND"
+	put "$CKPT/.run" "$NEW" && RUN_SAVED=$NEW
 }
 
 DEATHSIG=
@@ -281,7 +291,7 @@ KIND=; INDEXERS=; DOWNS=; RUN_SAVED=; CRASHED=
 BEGAN=$(splunkd_log | awk '/ - Splunkd starting / { t = $1 "T" $2 } END { print t == "" ? "-" : t }')
 if [ -s "$CKPT/.run" ]; then
 	read -r OLD T K < "$CKPT/.run"
-	if [ "$OLD" = "$RUN" ]; then KIND=$K; elif crashed "$T"; then CRASHED=1; fi
+	if [ "$OLD" = "$RUN" ]; then KIND=$K; INDEXERS=$(sed -n 2,\$p "$CKPT/.run"); elif crashed "$T"; then CRASHED=1; fi
 fi
 
 printf '<stream>\n'
@@ -317,7 +327,7 @@ going_down() {
 # known: finds KIND and the addresses of the indexers in the lines of splunkd.log since the last
 # start of splunkd
 known() {
-	FOUND=$(if [ "$LOOP" -le 20 ] || [ -z "$KIND" ]; then
+	FOUND=$(if [ "$LOOP" -le 40 ] && [ "$KIND" != tcp ] || [ "$LOOP" -le 20 ]; then
 		splunkd_log
 	else
 		tail -c 500000 "$LOGS/splunkd.log" 2>/dev/null
@@ -355,6 +365,12 @@ gate() {
 		open | closed) DOWNS=; case "$FOUND" in *"$NL"*) DOWNS=${FOUND#*"$NL"} ;; esac ;;
 		*) G= ;;
 		esac
+		[ "$G" = closed ] || SHUT=
+		[ "$G" = closed ] && {
+			uptime
+			[ $((NOW - ${SHUT:=$NOW})) -lt 120 ] ||
+				say "no working connection to an indexer for $(((NOW - SHUT) / 60)) minutes; the events wait on disk. Indexers in splunkd.log:$(echo "$INDEXERS" | sed 's/^known//' | tr -d '\n')"
+		}
 		;;
 	open) G=open ;;
 	*)
@@ -438,7 +454,7 @@ EOT
 	done
 }
 
-LOOP=0; G=
+LOOP=0; G=; SHUT=
 # splunkd's process runner can outlive splunkd for a few seconds, so the script also watches
 # splunkd itself.
 splunkd_runs() {

@@ -59,7 +59,8 @@ replay = <integer>
   forwarder while the forwarder has no working connection to an indexer. If the
   forwarder restarts before the connection is back, the input sends the events
   again from this many seconds before the connection was seen to be down. After
-  a forwarder that did not shut down, it sends the events of the last seconds
-  again.
+  a hard kill of the forwarder, it sends the events of this many seconds before
+  the last one again. Raise it when the forwarder sends over a slow link and can
+  hold events for longer.
 * 0 sends none again.
 * Default: 5

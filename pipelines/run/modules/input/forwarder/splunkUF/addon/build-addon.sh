@@ -40,6 +40,8 @@ COPY="$OUT/engine/copy.tar"
 	--exclude 'modules/tests' --exclude 'modules/attic' --exclude 'config/tests' config modules)
 (cd "$OUT/engine" && tar -xf "$COPY")
 rm "$COPY"
+# A deployment server leaves out empty folders, and the engine does not start without them.
+find "$OUT/engine" -type d -empty -exec sh -c 'echo "The engine needs this folder." > "$1/folder.txt"' sh {} \;
 
 ARCHIVE="$(dirname "$OUT")/TA-tenx-pipe-$VERSION-linux-$ARCH.tar.gz"
 (cd "$(dirname "$OUT")" && COPYFILE_DISABLE=1 tar -czf "$ARCHIVE" TA-tenx-pipe)

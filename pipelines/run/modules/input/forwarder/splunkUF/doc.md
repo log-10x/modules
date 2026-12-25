@@ -89,6 +89,8 @@ graph LR
         event_start = ^\d{4}-\d{2}-\d{2}
         ```
 
+    If a deployment server installs the add-on, create the file in `etc/deployment-apps/TA-tenx-pipe/local` on that server. Each push replaces the whole add-on folder on the forwarder, `local` included.
+
     With the `_meta` line, the app applies the search-time field extractions of the original sourcetype to the expanded events.
 
     If the forwarder already monitors these files, disable that `[monitor://...]` stanza. Otherwise each line is indexed twice.

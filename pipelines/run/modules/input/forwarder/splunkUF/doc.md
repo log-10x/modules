@@ -243,6 +243,7 @@ The add-on keeps its read positions, and the events that wait for the forwarder,
 - Symbolic links that `path` matches are followed. Anyone who can create files there can have any file the forwarder's user can read sent to Splunk.
 - A file created and renamed within a second, or while the forwarder is stopped, is not read unless `path` matches its new name.
 - Lines written to a renamed file more than a minute after its last write are not read, unless `path` matches its new name.
+- If the disk of a log folder is not mounted at the first start, its files are read from their beginning when it appears.
 - A rotated file that is already compressed is not read. Choose a `path` that does not match compressed files.
 - A line longer than 1 MB arrives as several events, with a message in `splunkd.log`.
 - Index-time rules for the original sourcetype, such as masks and `nullQueue` filters, do not apply to compact events.

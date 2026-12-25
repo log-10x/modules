@@ -1,6 +1,6 @@
-# Reads the input configuration splunkd writes on stdin. Writes shell assignments to the file
-# named by `conf` and the Fluent Bit configuration to `conf`.fb. A stanza with an error is
-# skipped with a message on stderr, which splunkd writes to splunkd.log.
+# Reads the input configuration splunkd writes on stdin. Writes shell assignments to `out`/.shell
+# and the settings of the engine of each source stanza to `out`/<stanza>, one name=value a line. A
+# stanza with an error is skipped with a message on stderr, which splunkd writes to splunkd.log.
 
 function unesc(s) {
 	gsub(/&lt;/, "<", s); gsub(/&gt;/, ">", s); gsub(/&quot;/, "\"", s); gsub(/&apos;/, "'", s)
@@ -14,6 +14,7 @@ function attr(tag, key,    s) {
 	s = substr(s, RSTART + length(key) + 2, RLENGTH - length(key) - 3)
 	return unesc(s)
 }
+function set(key, value) { if (value != "") print key "=" value > settings }
 function shq(s) { gsub(/'/, "'\\''", s); return "'" s "'" }
 function warn(msg) { print "tenx_pipe: " msg > "/dev/stderr" }
 function fatal(msg) { warn(msg); bad = 1 }
@@ -24,7 +25,6 @@ function bytes(s,    u) {
 	return sprintf("%.0f", s * (u == "K" ? 1024 : u == "M" ? 1048576 : u == "G" ? 1073741824 : 1))
 }
 function on(s) { return s ~ /^(1|[Tt]|[Tt][Rr][Uu][Ee]|[Yy]|[Yy][Ee][Ss])$/ }
-function out(s) { print s > fb }
 
 BEGIN { RS = "<"; n = 0 }
 {
@@ -37,142 +37,70 @@ BEGIN { RS = "<"; n = 0 }
 	else if (tag ~ /^param[ \t]/ && n > 0) val[n, attr(tag, "name")] = trim(unesc(text))
 }
 END {
-	fb = conf ".fb"
+	shell = out "/.shell"
 	t = 0
 	for (k = 1; k <= n; k++) if (name[k] == "templates" && !on(val[k, "disabled"])) t = k
 	if (!t) fatal("enable the stanza [tenx_pipe://templates]")
 	if (ckpt == "") fatal("splunkd sent no checkpoint_dir")
-	port = val[t, "port"] != "" ? val[t, "port"] : "24225"
-	fluentbit = val[t, "fluentbit"] != "" ? val[t, "fluentbit"] : "/opt/fluent-bit/bin/fluent-bit"
+	engine = val[t, "engine"] != "" ? val[t, "engine"] : home "/engine"
 	limit = val[t, "buffer_limit"] != "" ? val[t, "buffer_limit"] : "1G"
-	if (port !~ /^[0-9]+$/) fatal("[tenx_pipe://templates] port must be a number")
 	replay = val[t, "replay"] != "" ? val[t, "replay"] : "5"
 	if (replay !~ /^[0-9]+$/) fatal("[tenx_pipe://templates] replay must be a number of seconds")
-	if (!size(limit)) fatal("[tenx_pipe://templates] buffer_limit must be a size such as 1G")
+	# The engine pauses at the limit. Below 32M one unfinished piece of the spool could hold it there.
+	if (!size(limit) || bytes(limit) + 0 < 33554432) fatal("[tenx_pipe://templates] buffer_limit must be a size of 32M or more, such as 1G")
 	thost = word(val[t, "host"]) ? val[t, "host"] : server_host
 	if (bad) exit 1
 
-	# Check each source stanza first: the multi-line parsers go to a file named in [SERVICE].
-	sources = 0; ml = 0
+	sources = 0
 	for (k = 1; k <= n; k++) {
 		if (k == t || on(val[k, "disabled"])) continue
-		s = name[k]; p = val[k, "path"]; rx = val[k, "receiver"]; es = val[k, "event_start"]; st = val[k, "start"]
+		s = name[k]; p = val[k, "path"]; es = val[k, "event_start"]; st = val[k, "start"]; fields = val[k, "fields"]
 		h = val[k, "host"]; if (h == "" || h ~ /^\$/) h = server_host
-		if (rx == "") rx = "24224"
-		if (st == "") st = "end"
+		format = val[k, "format"]; if (format == "") format = "text"
+		if (format == "rfs" && p == "") p = "/opt/tenx/rfs/year=*/month=*/day=*/sourcetype=*/*.ndjson"
+		if (st == "") st = format == "rfs" ? "head" : "end"
 		e = ""
-		if (!word(s)) e = "the stanza name may hold only letters, digits and _ . : -"
+		if (!word(s) || s ~ /^\./) e = "the stanza name may hold only letters, digits and _ . : -, and may not begin with ."
 		else if (p == "") e = "path is required"
-		else if (p ~ /[\r\n,]/) e = "path may not hold a comma or a line break"
-		else if (rx !~ /^[0-9]+$/ && rx !~ /^\/[^ \t\r\n,]+$/) e = "receiver must be a port number or a socket path"
+		else if (p !~ /^\//) e = "path must begin with /"
+		else if (p ~ /[\r\n]/) e = "path may not hold a line break"
 		else if (!word(h)) e = "host may hold only letters, digits and _ . : -"
 		else if (val[k, "index"] != "" && !word(val[k, "index"])) e = "index may hold only letters, digits and _ . : -"
-		else if (index(es, "\"") || index(es, "/") || es ~ /[\r\n]/) e = "event_start may not hold \" or / or a line break"
+		else if (es ~ /[\r\n]/) e = "event_start may not hold a line break"
+		else if (format != "text" && format != "rfs") e = "format must be text or rfs"
+		else if (format == "rfs" && es != "") e = "event_start is for format = text only"
 		else if (st != "end" && st != "head") e = "start must be end or head"
+		else if (fields != "" && fields !~ /^[A-Za-z0-9_-]+$/) e = "fields must be the name of a field profile, such as sysmon"
 		if (e != "") { warn("[tenx_pipe://" s "] skipped: " e); continue }
-		sources++; src[sources] = k; host[k] = h; recv[k] = rx; head[k] = st
-		if (es != "") ml = 1
+
+		settings = out "/" s
+		set("path", p)
+		if (format != "text") set("format", format)
+		set("start", st)
+		set("event_start", es)
+		set("stanza", "tenx_pipe://" s)
+		set("host", h)
+		set("index", val[k, "index"])
+		set("templates_stanza", "tenx_pipe://templates")
+		set("templates_host", thost)
+		if (word(val[t, "index"])) set("templates_index", val[t, "index"])
+		set("spool", ckpt "/" s "/spool")
+		set("positions", ckpt "/" s "/positions")
+		set("limit", bytes(limit))
+		close(settings)
+
+		sources++
+		list = list " " sources
+		print "NAME_" sources "=" shq(s) > shell
+		print "FIELDS_" sources "=" shq(fields) > shell
 	}
-	if (!sources) { fatal("enable at least one source stanza with a path"); exit 1 }
+	if (!sources) { fatal("enable a source stanza with a path"); exit 1 }
 
-	pf = ckpt "/parsers.conf"
-	out("[SERVICE]")
-	out("    Flush                     1")
-	out("    Grace                     5")
-	out("    Log_Level                 warn")
-	out("    storage.path              " ckpt "/storage")
-	out("    storage.sync              normal")
-	out("    storage.backlog.mem_limit 16M")
-	if (ml) { out("    Parsers_File              " pf); printf "" > pf }
-
-	out("\n[FILTER]")
-	out("    Name             lua")
-	out("    Match            tenx_pipe.*")
-	out("    script           " bin "/tenx_pipe.lua")
-	out("    call             prepare")
-
-	# Only this configuration names the stanza, host and index of a returned record.
-	out("\n[FILTER]")
-	out("    Name             modify")
-	out("    Match            tenx.*")
-	out("    Remove           _tenx_stanza")
-	out("    Remove           _tenx_host")
-	out("    Remove           _tenx_index")
-
-	for (j = 1; j <= sources; j++) {
-		k = src[j]; s = name[k]; es = val[k, "event_start"]; db = ckpt "/" s ".db"
-		# A stanza's first start reads the files that already exist from their end, or from
-		# their start with start = head. Later starts go on from the saved positions, and
-		# files that appear later are read from their start.
-		first = system("test -e " shq(db)) != 0
-		if (es != "") {
-			print "[MULTILINE_PARSER]" > pf
-			print "    Name          tenx_" s > pf
-			print "    Type          regex" > pf
-			print "    Flush_Timeout 1000" > pf
-			print "    Rule          \"start_state\"  \"/" es "/\"      \"cont\"" > pf
-			print "    Rule          \"cont\"         \"/^(?!" es ")/\"  \"cont\"\n" > pf
-		}
-		out("\n[INPUT]")
-		out("    Name             tail")
-		out("    Path             " val[k, "path"])
-		out("    Path_Key         source")
-		out("    Tag              tenx_pipe." s)
-		out("    DB               " db)
-		out("    Read_from_Head   " ((!first || head[k] == "head") ? "true" : "false"))
-		out("    Buffer_Max_Size  1M")
-		out("    Skip_Long_Lines  On")
-		if (es != "") out("    multiline.parser tenx_" s)
-		out("    storage.type     filesystem")
-		out("\n[OUTPUT]")
-		out("    Name             forward")
-		out("    Match            tenx_pipe." s)
-		if (recv[k] ~ /^\//) out("    Unix_Path        " recv[k])
-		else { out("    Host             127.0.0.1"); out("    Port             " recv[k]) }
-		out("    Retry_Limit      False")
-		out("    storage.total_limit_size " limit)
-		out("\n[FILTER]")
-		out("    Name             modify")
-		out("    Match            tenx.tenx_pipe." s)
-		out("    Set              _tenx_stanza tenx_pipe://" s)
-		out("    Set              _tenx_host " host[k])
-		if (val[k, "index"] != "") out("    Set              _tenx_index " val[k, "index"])
-	}
-	if (ml) close(pf)
-
-	out("\n[INPUT]")
-	out("    Name             forward")
-	out("    Listen           127.0.0.1")
-	out("    Port             " port)
-	out("    Tag_Prefix       tenx.")
-	out("    storage.type     filesystem")
-	out("\n[FILTER]")
-	out("    Name             modify")
-	out("    Match            tenx.tenx-template")
-	out("    Set              _tenx_stanza tenx_pipe://templates")
-	out("    Set              _tenx_host " thost)
-	if (word(val[t, "index"])) out("    Set              _tenx_index " val[t, "index"])
-	out("\n[FILTER]")
-	out("    Name             lua")
-	out("    Match            tenx.*")
-	out("    script           " bin "/tenx_pipe.lua")
-	out("    call             to_xml")
-	out("    time_as_table    On")
-	out("\n[OUTPUT]")
-	out("    Name             file")
-	out("    Match            tenx.*")
-	out("    Path             " ckpt "/spool")
-	out("    File             events")
-	out("    Format           template")
-	out("    Template         {_tenx_xml}")
-	out("    Retry_Limit      False")
-	out("    storage.total_limit_size " limit)
-	close(fb)
-
-	print "CKPT=" shq(ckpt) > conf
-	print "FLUENTBIT=" shq(fluentbit) > conf
-	print "LIMIT=" bytes(limit) > conf
-	print "REPLAY=" replay > conf
-	close(conf)
+	print "SOURCES=" shq(list) > shell
+	print "CKPT=" shq(ckpt) > shell
+	print "ENGINE=" shq(engine) > shell
+	print "LIMIT=" bytes(limit) > shell
+	print "REPLAY=" replay > shell
+	close(shell)
 	exit 0
 }

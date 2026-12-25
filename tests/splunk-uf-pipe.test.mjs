@@ -1,19 +1,21 @@
-// The Universal Forwarder add-on TA-tenx-pipe: the Fluent Bit configuration its awk script
-// writes from the input configuration splunkd sends, and the <event> elements its Lua filter
-// writes, the gate and the sender awk scripts, and the spool the input script copies from. The
-// Lua tests run when luajit or lua is on the PATH, and the tests of the input script on Linux.
+// The Universal Forwarder add-on TA-tenx-pipe: the engine settings its awk script writes from
+// the input configuration splunkd sends, the gate and the sender awk scripts, and the input
+// script with a stand-in for the engine. These run on Linux. The last tests run the real engine:
+// the one inside the add-on that build-addon.sh wrote to the folder TENX_PIPE_ADDON names, or the one
+// in the folder TENX_PIPE_ENGINE names.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer, connect } from 'node:net';
-import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync, existsSync } from 'node:fs';
+import { appendFileSync, chmodSync, closeSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync, writeSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const bin = join(here, '..', 'pipelines', 'run', 'modules', 'input', 'forwarder', 'splunkUF',
-  'addon', 'TA-tenx-pipe', 'bin');
+const addon = process.env.TENX_PIPE_ADDON ?? join(here, '..', 'pipelines', 'run', 'modules', 'input',
+  'forwarder', 'splunkUF', 'addon', 'TA-tenx-pipe');
+const bin = join(addon, 'bin');
 
 const esc = (s) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 
@@ -26,134 +28,113 @@ function input(ckpt, stanzas) {
     `<configuration>${body}</configuration></input>`;
 }
 
-const TEMPLATES = { index: 'tenx_dml', port: '24225', disabled: '0' };
+const TEMPLATES = { index: 'tenx_dml', disabled: '0' };
 
 function generate(stanzas, ckpt = mkdtempSync(join(tmpdir(), 'tenx-pipe-'))) {
-  const conf = join(ckpt, 'conf');
-  const r = spawnSync('awk', ['-v', `bin=${bin}`, '-v', `conf=${conf}`, '-f', join(bin, 'tenx_pipe.awk')],
+  const out = mkdtempSync(join(tmpdir(), 'tenx-conf-'));
+  const r = spawnSync('awk', ['-v', 'home=/opt/ta', '-v', `out=${out}`, '-f', join(bin, 'tenx_pipe.awk')],
     { input: input(ckpt, stanzas), encoding: 'utf8' });
-  const fb = existsSync(conf + '.fb') ? readFileSync(conf + '.fb', 'utf8') : '';
-  return { code: r.status, stderr: r.stderr, fb, ckpt };
+  const sources = Object.fromEntries(readdirSync(out).filter((name) => name !== '.shell').map((name) =>
+    [name, Object.fromEntries(readFileSync(join(out, name), 'utf8').split('\n').filter(Boolean)
+      .map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]))]));
+  const shell = join(out, '.shell');
+  return {
+    code: r.status, stderr: r.stderr, ckpt, sources, settings: Object.values(sources)[0], shellFile: shell,
+    shell: existsSync(shell) ? readFileSync(shell, 'utf8') : '',
+  };
 }
 
-// The [INPUT] tail section of one stanza.
-function tail(fb, stanza) {
-  const sections = fb.split(/\n(?=\[)/);
-  return sections.find((s) => s.startsWith('[INPUT]') && s.includes(`Tag              tenx_pipe.${stanza}\n`)) ?? '';
-}
-
-test('a new file is read from its end unless start = head', () => {
-  const r = generate({ templates: TEMPLATES, a: { path: '/var/log/a.log' }, b: { path: '/var/log/b.log', start: 'head' } });
-  assert.equal(r.code, 0, r.stderr);
-  assert.match(tail(r.fb, 'a'), /Read_from_Head\s+false/);
-  assert.match(tail(r.fb, 'b'), /Read_from_Head\s+true/);
-});
-
-test('a stanza with saved positions reads from them', () => {
-  const ckpt = mkdtempSync(join(tmpdir(), 'tenx-pipe-'));
-  writeFileSync(join(ckpt, 'a.db'), '');
-  const r = generate({ templates: TEMPLATES, a: { path: '/var/log/a.log' } }, ckpt);
-  assert.equal(r.code, 0, r.stderr);
-  assert.match(tail(r.fb, 'a'), /Read_from_Head\s+true/);
-});
-
-test('a line longer than the buffer is skipped', () => {
-  const r = generate({ templates: TEMPLATES, a: { path: '/var/log/a.log' } });
-  assert.match(tail(r.fb, 'a'), /Skip_Long_Lines\s+On/);
-});
-
-test('each buffer on disk has a limit', () => {
-  const r = generate({ templates: { ...TEMPLATES, buffer_limit: '20M' }, a: { path: '/var/log/a.log' } });
-  const outputs = r.fb.split(/\n(?=\[)/).filter((s) => s.startsWith('[OUTPUT]'));
-  assert.equal(outputs.length, 2);
-  for (const o of outputs) assert.match(o, /storage\.total_limit_size 20M/);
-});
-
-test('only the add-on sets the _tenx keys of a returned record', () => {
-  const r = generate({ templates: TEMPLATES, a: { path: '/var/log/a.log', index: 'main' } });
-  assert.doesNotMatch(r.fb, /\bAdd\s+_tenx_/);
-  const filters = r.fb.split(/\n(?=\[)/).filter((s) => s.startsWith('[FILTER]') && s.includes('Name             modify'));
-  const strip = filters.findIndex((s) => /Match\s+tenx\.\*\n/.test(s));
-  const set = filters.findIndex((s) => s.includes('Set              _tenx_stanza tenx_pipe://a'));
-  assert.ok(strip >= 0 && set > strip, 'keys are removed before they are set');
-  for (const key of ['_tenx_stanza', '_tenx_host', '_tenx_index']) assert.match(filters[strip], new RegExp(`Remove\\s+${key}\\n`));
-});
-
-test('an invalid stanza is skipped and the others run', () => {
+test('the settings of the engine follow the stanzas', () => {
   const r = generate({
-    templates: TEMPLATES,
-    good: { path: '/var/log/good.log' },
-    newline: { path: '/var/log/x.log\n[OUTPUT]\n    Name stdout' },
-    comma: { path: '/var/log/x.log,/etc/shadow' },
-    start: { path: '/var/log/s.log', start: 'middle' },
-    receiver: { path: '/var/log/r.log', receiver: 'host:1' },
+    templates: { ...TEMPLATES, buffer_limit: '64M' },
+    a: { path: '/var/log/a b/*.log', start: 'head', index: 'main', host: 'web1', event_start: '^\\d{4}="<&/' },
   });
   assert.equal(r.code, 0, r.stderr);
-  assert.ok(tail(r.fb, 'good'));
-  for (const s of ['newline', 'comma', 'start', 'receiver']) {
-    assert.equal(tail(r.fb, s), '');
+  assert.deepEqual(r.settings, {
+    path: '/var/log/a b/*.log', start: 'head', event_start: '^\\d{4}="<&/',
+    stanza: 'tenx_pipe://a', host: 'web1', index: 'main',
+    templates_stanza: 'tenx_pipe://templates', templates_host: 'app1', templates_index: 'tenx_dml',
+    spool: join(r.ckpt, 'a', 'spool'), positions: join(r.ckpt, 'a', 'positions'), limit: String(64 * 1024 * 1024),
+  });
+});
+
+test('format = rfs reads the files of an ingest actions file destination from their start', () => {
+  const r = generate({ templates: TEMPLATES, a: { format: 'rfs' } });
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(r.settings.format, 'rfs');
+  assert.equal(r.settings.start, 'head');
+  assert.equal(r.settings.path, '/opt/tenx/rfs/year=*/month=*/day=*/sourcetype=*/*.ndjson');
+  const own = generate({ templates: TEMPLATES, a: { format: 'rfs', path: '/data/rfs/*.ndjson', start: 'end' } });
+  assert.equal(own.settings.path, '/data/rfs/*.ndjson');
+  assert.equal(own.settings.start, 'end');
+  assert.equal(generate({ templates: TEMPLATES, a: { format: 'rfs', event_start: '^x' } }).code, 1);
+  assert.equal(generate({ templates: TEMPLATES, a: { format: 'json', path: '/var/log/a.log' } }).code, 1);
+});
+
+test('settings a stanza leaves out take their defaults', () => {
+  const r = generate({ templates: TEMPLATES, a: { path: '/var/log/a.log' } });
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(r.settings.start, 'end');
+  assert.equal(r.settings.host, 'app1');
+  assert.equal(r.settings.limit, String(1024 ** 3));
+  assert.ok(!('index' in r.settings) && !('event_start' in r.settings));
+  assert.match(r.shell, /^ENGINE='\/opt\/ta\/engine'$/m);
+  assert.match(r.shell, /^FIELDS_1=''$/m);
+});
+
+test('a value cannot leave its shell quotes', () => {
+  const engine = "/opt/it's $(touch x)";
+  const r = generate({ templates: { ...TEMPLATES, engine }, a: { path: '/var/log/a.log' } });
+  const sh = spawnSync('/bin/sh', ['-c', '. "$1"; printf %s "$ENGINE"', 'sh', r.shellFile], { encoding: 'utf8' });
+  assert.equal(sh.stdout, engine);
+});
+
+test('an invalid stanza is skipped and the valid ones run', () => {
+  const r = generate({
+    templates: TEMPLATES,
+    newline: { path: '/var/log/x.log\nspool=/etc' },
+    relative: { path: 'x.log' },
+    regex: { path: '/var/log/x.log', event_start: 'a\nspool=/etc' },
+    start: { path: '/var/log/s.log', start: 'middle' },
+    fields: { path: '/var/log/r.log', fields: '../x' },
+    off: { path: '/var/log/off.log', disabled: '1' },
+    good: { path: '/var/log/good.log', fields: 'sysmon' },
+    second: { path: '/var/log/second.log', event_start: '^x', host: 'web2' },
+    '..': { path: '/var/log/dots.log' },
+  });
+  assert.equal(r.code, 0, r.stderr);
+  assert.deepEqual(Object.keys(r.sources).sort(), ['good', 'second']);
+  const { good, second } = r.sources;
+  assert.deepEqual([good.path, good.event_start, good.host], ['/var/log/good.log', undefined, 'app1']);
+  assert.deepEqual([second.path, second.event_start, second.host], ['/var/log/second.log', '^x', 'web2']);
+  assert.equal(good.spool, join(r.ckpt, 'good', 'spool'));
+  assert.equal(second.spool, join(r.ckpt, 'second', 'spool'));
+  assert.match(r.shell, /^FIELDS_1='sysmon'$/m);
+  assert.match(r.shell, /^FIELDS_2=''$/m);
+  for (const s of ['newline', 'relative', 'regex', 'start', 'fields', '\\.\\.']) {
     assert.match(r.stderr, new RegExp(`\\[tenx_pipe://${s}\\] skipped: `));
   }
-  assert.doesNotMatch(r.fb, /Name stdout|\/etc\/shadow/);
+  assert.doesNotMatch(r.stderr, /\/\/off\]/);
 });
 
-test('a disabled stanza is left out', () => {
-  const r = generate({ templates: TEMPLATES, a: { path: '/var/log/a.log' }, off: { path: '/var/log/off.log', disabled: '1' } });
-  assert.equal(r.code, 0, r.stderr);
-  assert.ok(tail(r.fb, 'a'));
-  assert.equal(tail(r.fb, 'off'), '');
-});
-
-test('the input exits when no source stanza is valid', () => {
-  const r = generate({ templates: TEMPLATES, bad: { path: '/var/log/a.log,b' } });
-  assert.equal(r.code, 1);
-});
-
-const lua = ['luajit', 'lua'].find((cmd) => spawnSync(cmd, ['-v']).status === 0);
-
-// Runs a Lua chunk after loading the filter; the chunk writes its results to stdout.
-function runLua(chunk) {
-  const r = spawnSync(lua, ['-e', `dofile(${JSON.stringify(join(bin, 'tenx_pipe.lua'))})\n${chunk}`], { encoding: 'latin1' });
-  assert.equal(r.status, 0, r.stderr);
-  return r;
-}
-
-const EVENT = (log) => `local code, ts, rec = to_xml("tenx.tenx_pipe.a", {sec = 1, nsec = 0},
-  {log = ${log}, source = "/var/log/a.log", _tenx_stanza = "tenx_pipe://a", _tenx_host = "app1"})
-io.write(code, " ", rec._tenx_xml)`;
-
-test('control characters become character references', { skip: !lua }, () => {
-  const r = runLua(EVENT('"a\\27[31mb\\1c\\tc<&>"'));
-  assert.match(r.stdout, /<data>a&#27;\[31mb&#1;c\tc&lt;&amp;&gt;<\/data>/);
-});
-
-test('NUL, bytes outside UTF-8 and U+FFFE become \\xHH text', { skip: !lua }, () => {
-  const r = runLua(EVENT('"x\\255y\\237\\160\\128z\\239\\191\\190w\\0v\\195"'));
-  assert.ok(r.stdout.includes('<data>x\\xFFy\\xED\\xA0\\x80z\\xEF\\xBF\\xBEw\\x00v\\xC3</data>'), r.stdout);
-});
-
-test('the input side repairs UTF-8 and drops the newline Fluent Bit keeps after a joined event', { skip: !lua }, () => {
-  const r = runLua(`local code, ts, rec = prepare("tenx_pipe.a", 1, {log = "first\\nsecond\\255\\n"})
-io.write(code, " ", rec.log)`);
-  assert.equal(r.stdout, '2 first\nsecond\\xFF');
-});
-
-test('a record with no stanza is dropped with a message', { skip: !lua }, () => {
-  const r = runLua(`local code = to_xml("tenx.other", {sec = 1, nsec = 0}, {log = "x"}) io.write(code)`);
-  assert.equal(r.stdout, '-1');
-  assert.match(r.stderr, /tenx_pipe: dropped a record with tag tenx\.other/);
-});
-
-test("the Receiver's connection notice is dropped without a message", { skip: !lua }, () => {
-  const r = runLua(`local code = to_xml("tenx.tenx-stdout", {sec = 1, nsec = 0},
-  {message = "10x engine connected to 127.0.0.1:24225"}) io.write(code)`);
-  assert.equal(r.stdout, '-1');
-  assert.equal(r.stderr, '');
+test('the input exits when no source stanza is valid, or the limit is too small', () => {
+  assert.equal(generate({ templates: TEMPLATES, bad: { start: 'head' } }).code, 1);
+  assert.equal(generate({ templates: { ...TEMPLATES, buffer_limit: '1M' }, a: { path: '/var/log/a.log' } }).code, 1);
 });
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms, false));
 
-// Starts the input with a stand-in for Fluent Bit, writes `line` to a splunkd log and returns
+// A stand-in for the engine: an engine folder, with a script in place of tenx whose last argument
+// is the settings file.
+function standIn(home, script) {
+  const engine = join(home, 'engine'), tenx = join(engine, 'tenx');
+  mkdirSync(engine, { recursive: true });
+  writeFileSync(tenx, '#!/bin/sh\nfor settings; do :; done\nd=$(dirname "$settings")\n' + script);
+  chmodSync(tenx, 0o755);
+  return { engine };
+}
+
+// Starts the input with a stand-in for the engine, writes `line` to a splunkd log and returns
 // whether the stand-in and the input still run three seconds later, and after a SIGTERM.
 async function endsOn(logFile, line, rotate = false) {
   const home = mkdtempSync(join(tmpdir(), 'tenx-home-'));
@@ -162,17 +143,15 @@ async function endsOn(logFile, line, rotate = false) {
   mkdirSync(logs, { recursive: true });
   mkdirSync(ckpt);
   for (const f of ['splunkd.log', 'splunkd_stderr.log']) writeFileSync(join(logs, f), '');
-  const fluentbit = join(home, 'fluent-bit');
-  writeFileSync(fluentbit, '#!/bin/sh\nexec sleep 60\n');
-  chmodSync(fluentbit, 0o755);
+  const paths = standIn(home, 'exec sleep 60\n');
   const child = spawn('/bin/sh', [join(bin, 'tenx_pipe.sh')],
     { env: { ...process.env, SPLUNK_HOME: home }, stdio: ['pipe', 'ignore', 'inherit'] });
   const exited = new Promise((resolve) => child.on('exit', () => resolve(true)));
-  child.stdin.end(input(ckpt, { templates: { ...TEMPLATES, fluentbit }, a: { path: '/var/log/a.log' } }));
-  const pidfile = join(ckpt, 'fluent-bit.pid');
+  child.stdin.end(input(ckpt, { templates: { ...TEMPLATES, ...paths }, a: { path: '/var/log/a.log' } }));
+  const pidfile = join(ckpt, 'a', 'engine.pid');
   for (let i = 0; i < 50 && !existsSync(pidfile); i++) await wait(100);
   await wait(1000);
-  const fb = Number(readFileSync(pidfile, 'utf8'));
+  const pid = Number(readFileSync(pidfile, 'utf8'));
   if (rotate) {
     renameSync(join(logs, logFile), join(logs, logFile + '.1'));
     writeFileSync(join(logs, logFile), 'first line of the new file\n');
@@ -181,37 +160,37 @@ async function endsOn(logFile, line, rotate = false) {
   appendFileSync(join(logs, logFile), line + '\n');
   await wait(3000);
   const runs = (pid) => existsSync(`/proc/${pid}`);
-  const after = { fluentBit: runs(fb), input: runs(child.pid) };
+  const after = { engine: runs(pid), input: runs(child.pid) };
   child.kill('SIGTERM');
   await exited;
   await wait(500);
-  return { ...after, fluentBitLeft: runs(fb) };
+  return { ...after, engineLeft: runs(pid) };
 }
 
 const linux = process.platform === 'linux';
 
-test('Fluent Bit stops when splunkd logs its shutdown', { skip: !linux }, async () => {
+test('the engine stops when splunkd logs its shutdown', { skip: !linux }, async () => {
   assert.deepEqual(await endsOn('splunkd.log',
     '12-22-2026 02:16:15.831 +0000 INFO  Shutdown [6012 Shutdown] - Shutting down splunkd'),
-  { fluentBit: false, input: true, fluentBitLeft: false });
+  { engine: false, input: true, engineLeft: false });
   assert.deepEqual(await endsOn('splunkd_stderr.log',
     '2026-12-22 02:16:15.767 +0000 Interrupt signal received sent by PID 6109, command="splunk restart"'),
-  { fluentBit: false, input: true, fluentBitLeft: false });
+  { engine: false, input: true, engineLeft: false });
 });
 
 test('the shutdown line is seen after splunkd.log is rotated', { skip: !linux }, async () => {
   assert.deepEqual(await endsOn('splunkd.log',
     '12-22-2026 02:16:15.831 +0000 INFO  Shutdown [6012 Shutdown] - Shutting down splunkd', true),
-  { fluentBit: false, input: true, fluentBitLeft: false });
+  { engine: false, input: true, engineLeft: false });
 });
 
-test('Fluent Bit goes on through lines that quote the shutdown line', { skip: !linux }, async () => {
+test('the engine goes on through lines that quote the shutdown line', { skip: !linux }, async () => {
   const shutdown = '12-22-2026 02:16:15.831 +0000 INFO  Shutdown [6012 Shutdown] - Shutting down splunkd';
   assert.deepEqual(await endsOn('splunkd.log', [
     '12-22-2026 02:16:15.831 +0000 INFO  TailReader [6012 tailreader0] - Shutting down splunkd',
     `12-22-2026 02:16:15.831 +0000 ERROR ExecProcessor [4603 ExecProcessor] - message from "a.sh" ${shutdown}`,
     '12-22-2026 02:16:15.831 +0000 ERROR ExecProcessor [4603 ExecProcessor] - message from "a.sh" Interrupt signal received',
-  ].join('\n')), { fluentBit: true, input: true, fluentBitLeft: false });
+  ].join('\n')), { engine: true, input: true, engineLeft: false });
 });
 
 // A gate that keeps its state between calls. Each connection is
@@ -279,7 +258,7 @@ test('the sender passes whole events and counts their bytes', () => {
   assert.deepEqual(send(cut), { out: '', count: 0 });
 });
 
-test('the sender drops an event a killed Fluent Bit left unfinished', () => {
+test('the sender drops an event a killed engine left unfinished', () => {
   const cut = '<event stanza="a"><data>thi';
   const whole = '<event stanza="a"><data>this</data></event>\n';
   assert.deepEqual(send(cut + whole), { out: whole, count: cut.length + whole.length });
@@ -305,30 +284,35 @@ async function forwarder() {
     '12-22-2026 02:16:10.000 +0000 INFO  TcpOutputProc [1 parsing] - tcpout group idx using Auto load balanced forwarding',
     `12-22-2026 02:16:11.000 +0000 INFO  AutoLoadBalancedConnectionStrategy [1 TcpOutEloop] - Connected to idx=127.0.0.1:${port}:0`,
   ].join('\n') + '\n');
-  // The stand-in for Fluent Bit writes numbered events and goes on from the last number.
-  const start = async (ms, settings = {}, pad = 0) => {
-    const fluentbit = join(home, 'fluent-bit');
-    writeFileSync(fluentbit, `#!/bin/sh
-d=$(dirname "$3"); n=$(cat "$d/n" 2>/dev/null || echo 0); pad=$(printf '%0${pad || 1}d' 0)
-while :; do n=$((n + 1)); echo "$n" > "$d/n"
+  // The stand-in writes numbered events, goes on from the last number and pauses at the limit.
+  const numbered = (pad = 0) => `limit=$(sed -n 's/^limit=//p' "$settings")
+n=$(cat "$d/n" 2>/dev/null || echo 0); pad=$(head -c ${pad || 1} /dev/zero | tr '\\0' 0)
+while :; do
+[ "$(cat "$d"/spool/events* 2>/dev/null | wc -c)" -ge "$limit" ] && { sleep 0.1; continue; }
+n=$((n + 1)); echo "$n" > "$d/n"
 echo "<event stanza=\\"a\\"><data>$n $pad</data></event>" >> "$d/spool/events"; sleep 0.05; done
-`);
-    chmodSync(fluentbit, 0o755);
+`;
+  const start = async (ms, settings = {}, script = numbered(), source = { path: '/var/log/a.log' }, others = {}) => {
+    const paths = script === null ? {} : standIn(home, script);
     const child = spawn('/bin/sh', [join(bin, 'tenx_pipe.sh')],
-      { env: { ...process.env, SPLUNK_HOME: home }, stdio: ['pipe', 'pipe', 'pipe'] });
+      { env: { ...process.env, TZ: 'America/New_York', SPLUNK_HOME: home }, stdio: ['pipe', 'pipe', 'pipe'] });
     let out = '', err = '';
     child.stdout.on('data', (d) => { out += d; });
     child.stderr.on('data', (d) => { err += d; });
     const closed = new Promise((resolve) => child.on('close', resolve));
-    child.stdin.end(input(ckpt, { templates: { ...TEMPLATES, fluentbit, ...settings }, a: { path: '/var/log/a.log' } }));
+    child.stdin.end(input(ckpt, { templates: { ...TEMPLATES, ...paths, ...settings }, a: source, ...others }));
     await wait(ms);
     return {
       numbers: () => [...out.matchAll(/<data>(\d+) /g)].map((m) => Number(m[1])),
+      out: () => out,
       err: () => err,
       stop: async () => { child.kill('SIGTERM'); await closed; },
     };
   };
-  return { spool: join(ckpt, 'spool'), start, drop, reconnect: dial, close: () => { drop(); server.close(); } };
+  const spool = join(ckpt, 'a', 'spool');
+  const held = () => readdirSync(spool).filter((n) => /^events(\.|$)/.test(n))
+    .reduce((sum, n) => sum + statSync(join(spool, n)).size, 0);
+  return { ckpt, logs, spool, held, numbered, start, drop, reconnect: dial, close: () => { drop(); server.close(); } };
 }
 const run = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
 
@@ -347,6 +331,24 @@ test('events wait in the spool while no indexer is connected', { skip: !linux },
   await p.stop();
   f.close();
   assert.ok(all.length > held);
+  assert.deepEqual(all, run(1, all.length));
+});
+
+test('events wait in the spool until the first connection to an indexer', { skip: !linux }, async () => {
+  const f = await forwarder();
+  f.drop();
+  const log = join(f.logs, 'splunkd.log');
+  const [group, connected] = readFileSync(log, 'utf8').trim().split('\n');
+  writeFileSync(log, `${group}\n12-22-2026 02:16:10.000 +0000 INFO  TcpOutputProc [1 parsing] - _isHttpOutConfigured=NOT_CONFIGURED\n`);
+  const p = await f.start(18000);
+  assert.deepEqual(p.numbers(), []);
+  await f.reconnect();
+  appendFileSync(log, connected + '\n');
+  await wait(6000);
+  const all = p.numbers();
+  await p.stop();
+  f.close();
+  assert.ok(all.length > 40, `${all.length} events`);
   assert.deepEqual(all, run(1, all.length));
 });
 
@@ -382,15 +384,417 @@ test('a restart without a connection sends the last seconds of events again', { 
   assert.deepEqual(again, run(again[0], again.at(-1)));
 });
 
-test('a full spool drops its oldest events with a message', { skip: !linux }, async () => {
+test('a full spool drops nothing', { skip: !linux }, async () => {
   const f = await forwarder();
   f.drop();
-  const p = await f.start(12000, { buffer_limit: '1M' }, 20000);
-  const held = readdirSync(f.spool).filter((n) => n.startsWith('events'))
-    .reduce((sum, n) => sum + statSync(join(f.spool, n)).size, 0);
+  const MB = 1024 * 1024;
+  const { held } = f;
+  const p = await f.start(0, { buffer_limit: '32M' }, f.numbered(MB));
+  for (let i = 0; i < 300 && !(existsSync(f.spool) && held() >= 32 * MB); i++) await wait(100);
+  await wait(11000);
+  assert.ok(held() >= 32 * MB && held() < 34 * MB, `the spool holds ${held()} bytes`);
+  assert.deepEqual(p.numbers(), []);
+  await f.reconnect();
+  for (let i = 0; i < 300 && p.numbers().length < 40; i++) await wait(100);
+  const all = p.numbers();
   await p.stop();
   f.close();
-  assert.ok(held < 1.3 * 1024 * 1024, `the spool holds ${held} bytes`);
-  assert.match(p.err(), /tenx_pipe: dropped the oldest \d+ bytes of the spool to stay under buffer_limit/);
+  assert.ok(all.length >= 40, `${all.length} events`);
+  assert.deepEqual(all, run(1, all.length));
+});
+
+test('finished pieces are sent while the engine waits at the limit with no current piece', { skip: !linux }, async () => {
+  const f = await forwarder();
+  mkdirSync(f.spool, { recursive: true });
+  for (const n of [1, 2, 3]) writeFileSync(join(f.spool, `events.${n}`), `<event stanza="a"><data>${n} </data></event>\n`);
+  writeFileSync(join(f.spool, 'seq'), '4\n');
+  writeFileSync(join(f.spool, 'sent'), '0 1 0\n');
+  const p = await f.start(4000, {}, 'exec sleep 60\n');
+  await p.stop();
+  f.close();
+  assert.deepEqual(p.numbers(), [1, 2, 3]);
+});
+
+test('a cut event at the end of a finished piece does not hold the next piece', { skip: !linux }, async () => {
+  const f = await forwarder();
+  const p = await f.start(3000, {}, `e() { echo "<event stanza=\\"a\\"><data>$1 </data></event>"; }
+s=$d/spool
+{ e 1; printf '<event stanza="a"><data>9 c'; } > "$s/events"
+sleep 1
+mv "$s/events" "$s/events.1"; echo 2 > "$s/seq"
+exit 1
+`);
+  await p.stop();
+  assert.deepEqual(p.numbers(), [1]);
+  const q = await f.start(3000, {}, `echo "<event stanza=\\"a\\"><data>2 </data></event>" >> "$d/spool/events"
+exec sleep 60
+`);
+  await q.stop();
+  f.close();
+  assert.deepEqual(q.numbers(), [2]);
+});
+
+test('an engine left by an earlier start is stopped before a new one starts', { skip: !linux }, async () => {
+  const f = await forwarder();
+  mkdirSync(join(f.ckpt, 'a'));
+  const left = spawn('/bin/sh', ['-c', 'while :; do sleep 0.1; done', 'tenx', 'splunkUFSettings', join(f.ckpt, 'a', 'engine.conf')], { stdio: 'ignore' });
+  const other = spawn('/bin/sh', ['-c', 'while :; do sleep 0.1; done', 'tenx'], { stdio: 'ignore' });
+  const gone = new Promise((resolve) => left.on('exit', () => resolve(true)));
+  writeFileSync(join(f.ckpt, 'a', 'engine.pid'), `${left.pid}\n`);
+  const p = await f.start(3000);
+  assert.equal(await Promise.race([gone, wait(5000).then(() => false)]), true);
+  await p.stop();
+  assert.match(p.err(), /stopping the engine \d+ left by an earlier start/);
+  writeFileSync(join(f.ckpt, 'a', 'engine.pid'), `${other.pid}\n`);
+  const q = await f.start(2000);
+  await q.stop();
+  f.close();
+  assert.equal(other.exitCode ?? other.signalCode, null);
+  other.kill('SIGKILL');
+});
+
+test('a stop lets the engine write what it has read, and ends one that does not stop', { skip: !linux }, async () => {
+  const f = await forwarder();
+  const p = await f.start(2000, {}, `trap 'echo "<event stanza=\\"a\\"><data>1 </data></event>" >> "$d/spool/events"; exit 0' TERM
+while :; do sleep 0.1; done
+`);
+  await p.stop();
   assert.deepEqual(p.numbers(), []);
+  const q = await f.start(2000, {}, `trap '' TERM
+while :; do sleep 0.1; done
+`);
+  const pid = Number(readFileSync(join(f.ckpt, 'a', 'engine.pid'), 'utf8'));
+  await q.stop();
+  f.close();
+  assert.deepEqual(q.numbers(), [1]);
+  assert.ok(!existsSync(`/proc/${pid}`));
+});
+
+// The numbers of one stanza's events, in the order they came.
+const numbersOf = (out, stanza) => [...out.matchAll(new RegExp(`<event stanza="${stanza}"><data>(\\d+) `, 'g'))].map((m) => Number(m[1]));
+
+test('an engine that ends is started again, and the other goes on', { skip: !linux }, async () => {
+  const f = await forwarder();
+  const script = `s=$(basename "$d"); echo $$ >> "$d/starts"
+n=$(cat "$d/n" 2>/dev/null || echo 0)
+while :; do n=$((n + 1)); echo "$n" > "$d/n"
+echo "<event stanza=\\"$s\\"><data>$n </data></event>" >> "$d/spool/events"
+[ "$s $n" = "a 20" ] && exit 1
+sleep 0.05; done
+`;
+  const p = await f.start(8000, {}, script, { path: '/var/log/a.log' }, { b: { path: '/var/log/b.log' } });
+  assert.deepEqual(numbersOf(p.out(), 'a'), run(1, 20));
+  const b = numbersOf(p.out(), 'b').length;
+  assert.ok(b > 40, `${b} events`);
+  assert.match(p.err(), /\[tenx_pipe:\/\/a\] the engine ended; it starts again in 10 seconds/);
+  await wait(8000);
+  await p.stop();
+  f.close();
+  const [a2, b2] = ['a', 'b'].map((s) => numbersOf(p.out(), s));
+  assert.ok(a2.length > 40, `${a2.length} events`);
+  assert.deepEqual(a2, run(1, a2.length));
+  assert.ok(b2.length > b + 40);
+  assert.deepEqual(b2, run(1, b2.length));
+  const starts = (s) => readFileSync(join(f.ckpt, s, 'starts'), 'utf8').trim().split('\n');
+  assert.equal(starts('a').length, 2);
+  assert.equal(starts('b').length, 1);
+  for (const pid of [...starts('a'), ...starts('b')]) assert.ok(!existsSync(`/proc/${pid}`));
+});
+
+const { TENX_PIPE_ENGINE } = process.env;
+// The setting that names the engine, empty for the one inside the add-on.
+const ENGINE = TENX_PIPE_ENGINE ? { engine: TENX_PIPE_ENGINE } : {};
+
+// Runs the engine on app.log, which write() extends by numbered lines.
+async function withEngine() {
+  const f = await forwarder();
+  const log = join(f.ckpt, 'app.log');
+  let out = '', err = '', last = 0;
+  let fd = openSync(log, 'a');
+  const write = async (count, pause = 50) => {
+    for (const to = last + count; last < to;) {
+      last++;
+      writeSync(fd, `2026-12-24 10:00:00 INFO order service accepted request seq=${1000000 + last} from client\n`);
+      if (pause && last % 20 === 0) await wait(pause);
+    }
+  };
+  const events = () => out.split('</event>\n').filter((e) => e.includes('stanza="tenx_pipe://a"'));
+  const start = async (settings = {}) => {
+    const before = out;
+    const p = await f.start(0, { ...ENGINE, ...settings }, null, { path: log, start: 'head' });
+    const read = () => { out = before + p.out(); err = p.err(); };
+    return {
+      // Waits until `count` events are out, and a little longer for events sent twice.
+      reach: async (count) => {
+        for (let i = 0; i < 1200 && events().length < count; i++) { await wait(100); read(); }
+        await wait(2000);
+        read();
+      },
+      stop: async () => { await p.stop(); read(); },
+    };
+  };
+  return {
+    start, write, drop: f.drop, reconnect: f.reconnect, held: f.held,
+    rename: () => renameSync(log, log + '.1'),
+    reopen: () => { closeSync(fd); fd = openSync(log, 'a'); },
+    check: () => {
+      f.close();
+      const found = events().map((e) => Number(/<data>[^]*\b(1\d{6})\b[^]*<\/data>/.exec(e)?.[1]) - 1000000);
+      assert.deepEqual(found.sort((x, y) => x - y), run(1, last), err);
+      for (const e of events()) assert.match(e, /<host>app1<\/host><source>[^<]*\/app\.log[.1]*<\/source>/);
+      assert.match(out, /<event stanza="tenx_pipe:\/\/templates">/);
+    },
+  };
+}
+const engineTest = { skip: !linux || !(TENX_PIPE_ENGINE || existsSync(join(addon, 'engine', 'tenx'))), timeout: 300000 };
+
+test('the engine reads a growing file through a rotation, each line once', engineTest, async () => {
+  const e = await withEngine();
+  await e.write(100);
+  const p = await e.start();
+  await p.reach(100);
+  await e.write(1000);
+  e.rename();
+  await e.write(100);
+  e.reopen();
+  await e.write(1000);
+  await p.reach(2200);
+  await p.stop();
+  e.check();
+});
+
+test('the engine goes on after a restart, each line once', engineTest, async () => {
+  const e = await withEngine();
+  await e.write(100);
+  const p = await e.start();
+  await p.reach(100);
+  await e.write(500);
+  await p.stop();
+  await e.write(100);
+  e.rename();
+  e.reopen();
+  await e.write(100);
+  const q = await e.start();
+  await q.reach(800);
+  await q.stop();
+  e.check();
+});
+
+test('the engine waits at the limit of the spool and goes on, each line once', engineTest, async () => {
+  const e = await withEngine();
+  await e.write(100);
+  const p = await e.start({ buffer_limit: '32M' });
+  await p.reach(100);
+  e.drop();
+  await wait(1500);
+  await e.write(250000, 0);
+  const MB = 1024 * 1024;
+  for (let i = 0; i < 900 && e.held() < 32 * MB; i++) await wait(100);
+  await wait(3000);
+  const size = e.held();
+  await wait(3000);
+  assert.ok(size >= 32 * MB && size <= 40 * MB, `the spool holds ${size} bytes`);
+  assert.equal(e.held(), size);
+  await e.reconnect();
+  await p.reach(250100);
+  await p.stop();
+  e.check();
+});
+
+test('the engine puts the values of a file destination line beside its compact event', engineTest, async () => {
+  const f = await forwarder();
+  const dir = join(f.ckpt, 'rfs', 'year=2026', 'month=12', 'day=25', 'sourcetype=app:one');
+  mkdirSync(dir, { recursive: true });
+  const record = (n) => ({
+    time: 1798170000 + n + 0.25, event: `2026-12-24 10:00:00 INFO order service accepted request seq=${1000000 + n} from client`,
+    host: `web${n % 3}`, source: `/var/log/app${n % 2}.log`, sourcetype: 'app:one', index: `idx${n % 2}`,
+  });
+  const lines = (from, to) => run(from, to).map((n) => JSON.stringify(record(n)) + '\n').join('');
+  const file = join(dir, 'events_1.ndjson');
+  writeFileSync(file, lines(1, 100));
+  const p = await f.start(0, ENGINE, null,
+    { format: 'rfs', path: join(f.ckpt, 'rfs/year=*/month=*/day=*/sourcetype=*/*.ndjson') });
+  const events = () => p.out().split('</event>\n').filter((e) => e.includes('stanza="tenx_pipe://a"'));
+  for (let i = 0; i < 600 && events().length < 100; i++) await wait(100);
+  appendFileSync(file, lines(101, 150));
+  writeFileSync(join(dir, 'events_2.ndjson'), lines(151, 200));
+  for (let i = 0; i < 100 && events().length < 200; i++) await wait(100);
+  await wait(2000);
+  await p.stop();
+  f.close();
+  const unesc = (s) => s.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&quot;', '"').replaceAll('&amp;', '&');
+  const seen = events().map((e) => {
+    assert.match(e, /<source>\/opt\/tenx\/compact\/events\/a<\/source>/);
+    const back = JSON.parse(unesc(/<data>([^]*)<\/data>/.exec(e)[1]));
+    const n = Number(/\b(1\d{6})\b/.exec(back.event)[1]) - 1000000;
+    const { event, ...values } = record(n);
+    assert.notEqual(back.event, event);
+    const { event: compact, ...got } = back;
+    assert.deepEqual(got, values);
+    return n;
+  });
+  assert.deepEqual(seen.sort((x, y) => x - y), run(1, 200), p.err());
+});
+
+// Runs the engine on app.log with the settings of `source`. text() appends to the file, and
+// events() and templates() return the data of the records that are out.
+async function withSource(source) {
+  const f = await forwarder();
+  const log = join(f.ckpt, 'app.log');
+  writeFileSync(log, '');
+  let out = '', err = '';
+  const data = (stanza) => [...out.matchAll(/<event stanza="tenx_pipe:\/\/(\w+)"[^>]*>[^]*?<data>([^]*?)<\/data><\/event>\n/g)]
+    .filter((m) => m[1] === stanza)
+    .map((m) => m[2].replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&quot;', '"').replaceAll('&amp;', '&'));
+  return {
+    text: (text) => appendFileSync(log, text),
+    events: () => data('a'),
+    templates: () => data('templates'),
+    err: () => err,
+    close: f.close,
+    start: async () => {
+      const before = out;
+      const p = await f.start(0, ENGINE, null, { path: log, start: 'head', ...source });
+      const read = () => { out = before + p.out(); err = p.err(); };
+      return {
+        reach: async (count) => {
+          for (let i = 0; i < 600 && data('a').length < count; i++) { await wait(100); read(); }
+          await wait(7000);
+          read();
+        },
+        stop: async () => { await p.stop(); read(); },
+      };
+    },
+  };
+}
+
+// An error with its stack trace. The first line holds 1000000 + n and the last one 2000000 + n.
+const trace = (n) => `2026-12-24 10:00:00 ERROR order service failed seq=${1000000 + n}\n` +
+  'java.lang.IllegalStateException: no stock left\n' +
+  '\tat com.shop.Order.reserve(Order.java:41)\n' +
+  '\tat com.shop.Order.submit(Order.java:12)\n' +
+  `Caused by: java.io.IOException: closed ref=${2000000 + n}\n`;
+const traces = (events) => events.map((e) => [...e.matchAll(/\b[12]0\d{5}\b/g)].map((m) => Number(m[0])));
+const pairs = (count) => run(1, count).map((n) => [1000000 + n, 2000000 + n]);
+
+test('event_start joins a stack trace to one event, the last of the file included', engineTest, async () => {
+  const e = await withSource({ event_start: '^\\d{4}-' });
+  e.text(run(1, 50).map(trace).join(''));
+  const p = await e.start();
+  await p.reach(50);
+  assert.deepEqual(traces(e.events()), pairs(50), e.err());
+  e.text(trace(51));
+  await p.reach(51);
+  assert.deepEqual(traces(e.events()), pairs(51), e.err());
+  await p.stop();
+  e.close();
+  assert.ok(e.templates().some((t) => t.includes('Order.reserve') && t.includes('Caused by')));
+  // The app writes a time that names no zone back as UTC, so the engine reads it as UTC on any host.
+  assert.ok(e.events().every((event) => event.includes(`,${Date.UTC(2026, 11, 24, 10)},`)), e.events()[0]);
+});
+
+test('an event open when the input stops arrives once, whole, after the next start', engineTest, async () => {
+  const e = await withSource({ event_start: '^\\d{4}-' });
+  e.text(run(1, 20).map(trace).join(''));
+  const p = await e.start();
+  await p.reach(20);
+  e.text(trace(21));
+  await p.stop();
+  const q = await e.start();
+  await q.reach(21);
+  await q.stop();
+  e.close();
+  assert.deepEqual(traces(e.events()), pairs(21), e.err());
+});
+
+const sysmon = (n) => "<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System>" +
+  "<Provider Name='Microsoft-Windows-Sysmon' Guid='{5770385f-c22a-43e0-bf4c-06f5698ffbd9}'/><EventID>1</EventID><Version>5</Version>" +
+  '<Level>4</Level><Task>1</Task><Opcode>0</Opcode><Keywords>0x8000000000000000</Keywords>' +
+  `<TimeCreated SystemTime='2026-12-24T10:00:00.${100000000 + n}Z'/><EventRecordID>${1000000 + n}</EventRecordID><Correlation/>` +
+  "<Execution ProcessID='2244' ThreadID='3000'/><Channel>Microsoft-Windows-Sysmon/Operational</Channel>" +
+  "<Computer>host1.example.com</Computer><Security UserID='S-1-5-18'/></System><EventData>" +
+  `<Data Name='RuleName'>-</Data><Data Name='UtcTime'>2026-12-24 10:00:00.${100 + n}</Data>` +
+  `<Data Name='ProcessGuid'>{b2796a13-0000-0000-0000-0000000${10000 + n}}</Data><Data Name='ProcessId'>${4000 + n}</Data>` +
+  "<Data Name='Image'>C:\\Windows\\System32\\cmd.exe</Data><Data Name='CommandLine'>cmd.exe /c echo " + `${n}</Data>` +
+  "<Data Name='User'>EXAMPLE\\alice</Data></EventData></Event>\n";
+
+test('the fields of a profile are in the event, a named one as Name=value', engineTest, async () => {
+  const e = await withSource({ fields: 'sysmon' });
+  e.text(run(1, 50).map(sysmon).join(''));
+  const p = await e.start();
+  await p.reach(50);
+  await p.stop();
+  e.close();
+  const events = e.events();
+  assert.equal(events.length, 50, e.err());
+  events.forEach((event, i) => {
+    assert.match(event, /^~\S+ \d+ /);
+    assert.match(event, / EventCode=1 /);
+    assert.match(event, / \S*\|host1\.example\.com /);
+    assert.ok(event.includes('|C:\\Windows\\System32\\cmd.exe '), event);
+    assert.ok(event.includes(`|${1000001 + i}`), event);
+  });
+});
+
+test('a cut record of a file destination is an event with the sourcetype unknown', engineTest, async () => {
+  const f = await forwarder();
+  const file = join(f.ckpt, 'events_1.ndjson');
+  const whole = (n) => JSON.stringify({
+    time: 1798170000.5, event: `2026-12-24 10:00:00 INFO request seq=${1000000 + n}`,
+    host: 'web1', source: '/var/log/app.log', sourcetype: 'app:one', index: 'main',
+  });
+  writeFileSync(file, `{"time":1798170000,"event":"cut 1000001${whole(2)}\n${whole(3)}\n{"time":1798170000,"event":"cut 1000004\n`);
+  const p = await f.start(0, ENGINE, null, { format: 'rfs', path: file });
+  const events = () => p.out().split('</event>\n').filter((e) => e.includes('stanza="tenx_pipe://a"'));
+  for (let i = 0; i < 600 && events().length < 4; i++) await wait(100);
+  await wait(2000);
+  await p.stop();
+  f.close();
+  const back = events().map((e) => JSON.parse(/<data>([^]*)<\/data>/.exec(e)[1]
+    .replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&quot;', '"').replaceAll('&amp;', '&')));
+  const seen = back.map((r) => [Number(/\b(100000\d)\b/.exec(r.event)[1]) - 1000000, r.sourcetype, r.source]);
+  assert.deepEqual(seen.sort((x, y) => x[0] - y[0]), [
+    [1, 'unknown', file], [2, 'app:one', '/var/log/app.log'], [3, 'app:one', '/var/log/app.log'], [4, 'unknown', file],
+  ], p.err());
+});
+
+test('two stanzas with settings of their own go on through a restart and the end of one engine, each event once', engineTest, async () => {
+  const f = await forwarder();
+  const [log, traceLog] = ['app.log', 'trace.log'].map((name) => join(f.ckpt, name));
+  const line = (n) => `2026-12-24 10:00:00 INFO order service accepted request seq=${1000000 + n} from client\n`;
+  const write = (from, to) => { for (const n of run(from, to)) { appendFileSync(log, line(n)); appendFileSync(traceLog, trace(n)); } };
+  const start = () => f.start(0, ENGINE, null, { path: log, start: 'head' },
+    { b: { path: traceLog, start: 'head', host: 'web2', event_start: '^\\d{4}-' } });
+  let before = '';
+  const events = (p, stanza) => (before + p.out()).split('</event>\n').filter((e) => e.includes(`stanza="tenx_pipe://${stanza}"`));
+  const reach = async (p, count) => {
+    for (let i = 0; i < 600 && ['a', 'b'].some((s) => events(p, s).length < count); i++) await wait(100);
+    await wait(2000);
+  };
+  write(1, 100);
+  const p = await start();
+  await reach(p, 100);
+  write(101, 200);
+  await p.stop();
+  before = p.out();
+  write(201, 300);
+  const q = await start();
+  await reach(q, 300);
+  const pid = (s) => Number(readFileSync(join(f.ckpt, s, 'engine.pid'), 'utf8'));
+  const [a, b] = [pid('a'), pid('b')];
+  process.kill(a, 'SIGKILL');
+  write(301, 400);
+  for (let i = 0; i < 80 && events(q, 'b').length < 400; i++) await wait(100);
+  assert.equal(events(q, 'b').length, 400, 'the other engine goes on');
+  assert.equal(events(q, 'a').length, 300);
+  await reach(q, 400);
+  assert.notEqual(pid('a'), a);
+  assert.equal(pid('b'), b);
+  await q.stop();
+  f.close();
+  const numbers = (s, base) => events(q, s).map((e) => [...e.matchAll(/\b([12]0\d{5})\b/g)].map((m) => Number(m[1]) - base)[0]).sort((x, y) => x - y);
+  assert.deepEqual(numbers('a', 1000000), run(1, 400), q.err());
+  assert.deepEqual(numbers('b', 1000000), run(1, 400), q.err());
+  for (const e of events(q, 'a')) assert.match(e, /<host>app1<\/host><source>[^<]*app\.log<\/source>/);
+  for (const e of events(q, 'b')) assert.match(e, /<host>web2<\/host><source>[^<]*trace\.log<\/source>[^]*\b20\d{5}\b/);
 });

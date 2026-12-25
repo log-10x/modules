@@ -34,8 +34,9 @@ graph LR
 - Linux on x86_64. For Windows hosts, see [Windows hosts](#file-relay).
 - Splunk Universal Forwarder 10.4.3, or a [heavy forwarder](#receiver-beside-a-heavy-forwarder) of the same version.
 - The user the forwarder runs as can read the log files and search their folders.
-- Memory for the engine, whose heap can grow to 1 GB.
-- Disk space for events that wait for the forwarder, up to 1 GB by default.
+- The forwarder runs as a user other than root.
+- For each source stanza, memory for its engine, whose heap can grow to 1 GB.
+- For each source stanza, disk space for events that wait for the forwarder, up to 1 GB by default.
 
 ## Setup
 
@@ -50,10 +51,12 @@ graph LR
 
 ??? tenx-deploy "Step 2: Install the add-on"
 
+    <!-- The download command of the archive goes here. -->
+
     Extract the add-on's archive into the forwarder's apps folder, as the user the forwarder runs as:
 
     ```bash
-    tar -xzf TA-tenx-pipe.tar.gz -C "$SPLUNK_HOME/etc/apps"
+    tar -xzf TA-tenx-pipe-<version>-linux-x86_64.tar.gz -C "$SPLUNK_HOME/etc/apps"
     ```
 
     The extracted folder `TA-tenx-pipe` must hold the folder `engine`. The add-on's source folder on GitHub does not have it, and the input does not start without it.
@@ -95,10 +98,12 @@ graph LR
 
     | Name | Meaning | Default |
     |------|---------|---------|
-    | `path` | An absolute file path, or a pattern with `*`, `?` or `[..]` | Required |
+    | `path` | An absolute file path, or a pattern with `*`, `?` or `[..]` | Required. With `format = rfs`, the files under `/opt/tenx/rfs` |
+| `format` | `text`, or `rfs` for the files of a [heavy forwarder](#receiver-beside-a-heavy-forwarder) | `text` |
     | `index` | The index for the compact events | The forwarder's default index |
     | `host` | The host of each event | The forwarder's host name |
-    | `start` | Where the first start reads existing files: `end` or `head` | `end` |
+    | `start` | Where the first start reads existing files: `end` or `head` | `end`. With `format = rfs`, `head` |
+| `read_limit` | The most bytes read from the files in a second, such as `20M`. `0` sets no limit | `2M` |
     | `event_start` | A Java regular expression found in the first line of each event. Other lines join the event before them | Each line is an event |
     | `fields` | The source's [field profile](https://doc.log10x.com/run/transform/fields/), such as `sysmon` | None |
 
@@ -107,7 +112,7 @@ graph LR
     | Name | Meaning | Default |
     |------|---------|---------|
     | `buffer_limit` | The most disk space the waiting events of each source stanza can take, at least `32M` | `1G` |
-    | `replay` | Seconds of events to send again after a restart while no indexer is connected | `5` |
+    | `replay` | Seconds of events to send again after a hard kill, or a restart while no indexer is connected | `5` |
     | `engine` | The folder of the engine | `engine` in the add-on |
 
 ??? tenx-run "Step 4: Restart the forwarder"
@@ -208,7 +213,9 @@ The add-on can also run on a heavy forwarder. The heavy forwarder writes the cho
     */10 * * * * root find /opt/tenx/rfs -name '*.ndjson' -mmin +<minutes> -delete
     ```
 
-    Set `<minutes>` above the longest time the add-on may be stopped. A file deleted before the add-on has read it is lost.
+    Set `<minutes>` above the longest indexer outage and the longest stop you want to cover, and give the disk room for that time. In an outage the add-on stops reading at `buffer_limit`, and a file deleted before it is read is lost.
+
+    To see whether a file has been read, find its line in `$SPLUNK_HOME/var/lib/splunk/modinputs/tenx_pipe/files/positions`. The second value is the number of bytes read, and it equals the file's size when the add-on is done with it.
 
 ## Windows hosts { #file-relay }
 
@@ -220,15 +227,17 @@ That route takes events with the sourcetypes `XmlWinEventLog` and `WinEventLog`,
 
 The add-on keeps its read positions, and the events that wait for the forwarder, in `$SPLUNK_HOME/var/lib/splunk/modinputs/tenx_pipe`. Do not delete this folder while the add-on is in use.
 
-- **Restart:** the add-on goes on from its saved positions, and no line is lost.
+- **Restart:** the add-on goes on from its saved positions. No line is lost, and lines being sent at that moment can arrive twice.
 - **Restart while the indexer is unreachable:** no line is lost, and some of the last lines can arrive twice.
 - **Hard kill:** no line is lost, and some of the last lines can arrive twice.
 - **Indexer outage:** events wait on disk. At `buffer_limit` the add-on stops reading, and it goes on when there is room.
+- **HTTP output:** with `[httpout]` the add-on does not see an outage, so events do not wait on its disk.
 
 ## Limits
 
 - Each source stanza runs its own engine, with a heap of up to 1 GB. A stanza can match many files.
 - A file that two stanzas match is indexed twice.
+- A symbolic link that `path` matches is followed.
 - A rotated file that is already compressed is not read. Choose a `path` that does not match compressed files.
 - A line longer than 1 MB is skipped, with a message in `splunkd.log`.
 - Index-time rules for the original sourcetype, such as masks and `nullQueue` filters, do not apply to compact events.

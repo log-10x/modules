@@ -243,10 +243,11 @@ The add-on keeps its read positions, and the events that wait for the forwarder,
 - Symbolic links that `path` matches are followed. Anyone who can create files there can have any file the forwarder's user can read sent to Splunk.
 - A file created and renamed within a second, or while the forwarder is stopped, is not read unless `path` matches its new name.
 - Lines written to a renamed file more than a minute after its last write are not read, unless `path` matches its new name.
-- With `start = end`, if the log folder does not exist at the first start, files are read from their end when it appears. For the first lines of a new application, set `start = head`.
+- With `start = end`, a log folder created after the first start has its files read from their end. Use `head` to read them whole.
 - With a pattern in the folder part, such as `/var/log/*/app.log`, this applies to `/var/log`. Files in folders that appear later are read from their beginning.
 - If the log folder is an empty mount point at the first start, files that appear in it are read from their beginning.
-- On a network file system, a file can be read again from its start. Text that fills a gap after the add-on has read it is not sent.
+- On a network file system, a file can be read again from its start, and text that fills a gap already read is not sent.
 - A rotated file that is already compressed is not read. Choose a `path` that does not match compressed files.
+- `path` must match only files that programs append to. A file whose last bytes change in place is read again from its start each time.
 - A line longer than 1 MB arrives as several events, with a message in `splunkd.log`.
 - Index-time rules for the original sourcetype, such as masks and `nullQueue` filters, do not apply to compact events.

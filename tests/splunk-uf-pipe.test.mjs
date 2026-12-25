@@ -309,10 +309,11 @@ async function forwarder(disk = tmpdir()) {
     '12-22-2026 02:16:10.000 +0000 INFO  TcpOutputProc [1 parsing] - tcpout group idx using Auto load balanced forwarding',
     `12-22-2026 02:16:11.000 +0000 INFO  AutoLoadBalancedConnectionStrategy [1 TcpOutEloop] - Connected to idx=127.0.0.1:${port}:0`,
   ].join('\n') + '\n');
-  // The stand-in writes numbered events, goes on from the last number and pauses at the limit.
-  const numbered = (pad = 0) => `limit=$(sed -n 's/^limit=//p' "$settings")
+  // The stand-in writes numbered events, goes on from the last number and pauses at the limit. It
+  // stops between two events, so that its number and its events agree.
+  const numbered = (pad = 0) => `trap 'stop=1' TERM; limit=$(sed -n 's/^limit=//p' "$settings")
 n=$(cat "$d/n" 2>/dev/null || echo 0); pad=$(head -c ${pad || 1} /dev/zero | tr '\\0' 0)
-while :; do
+while [ -z "$stop" ]; do
 [ "$(cat "$d"/spool/events* 2>/dev/null | wc -c)" -ge "$limit" ] && { sleep 0.1; continue; }
 n=$((n + 1)); echo "$n" > "$d/n"
 echo "<event stanza=\\"a\\"><data>$n $pad</data></event>" >> "$d/spool/events"; sleep 0.05; done

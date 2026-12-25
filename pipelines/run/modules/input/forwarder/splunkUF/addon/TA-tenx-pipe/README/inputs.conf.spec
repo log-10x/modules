@@ -37,6 +37,11 @@ start = end|head
   positions, and files that appear later are read from their start.
 * Default: end, or head with format = rfs
 
+read_limit = <size>
+* The most bytes the stanza's engine reads from its files in a second, such as
+  20M. Below 2G. 0 sets no limit.
+* Default: 2M
+
 engine = <string>
 * Only in [tenx_pipe://templates]: the folder of the Log10x engine, which holds
   the executable tenx and the folders config, modules and symbols.
@@ -53,6 +58,8 @@ replay = <integer>
 * Only in [tenx_pipe://templates]: seconds. The input passes no events to the
   forwarder while the forwarder has no working connection to an indexer. If the
   forwarder restarts before the connection is back, the input sends the events
-  again from this many seconds before the connection was seen to be down.
+  again from this many seconds before the connection was seen to be down. After
+  a forwarder that did not shut down, it sends the events of the last seconds
+  again.
 * 0 sends none again.
 * Default: 5

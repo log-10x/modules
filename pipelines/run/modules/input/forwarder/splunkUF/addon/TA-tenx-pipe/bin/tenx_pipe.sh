@@ -49,6 +49,10 @@ case "${1:-}" in
                 <title>Seconds of events sent again after a restart without a connection to an indexer</title>
                 <required_on_create>false</required_on_create>
             </arg>
+            <arg name="read_limit">
+                <title>Most bytes read from the files in a second</title>
+                <required_on_create>false</required_on_create>
+            </arg>
             <arg name="engine">
                 <title>Folder of the Log10x engine</title>
                 <required_on_create>false</required_on_create>
@@ -70,23 +74,17 @@ if [ -z "${TENX_PIPE_PDEATHSIG:-}" ] && setpriv --help 2>/dev/null | grep -q pde
 	exec setpriv --pdeathsig KILL /bin/sh "$0" "$@"
 fi
 
-CONF=$(mktemp -d) || exit 1
-trap 'rm -rf "$CONF"' EXIT
-awk -v home="${BIN%/*}" -v out="$CONF" -f "$BIN/tenx_pipe.awk" || exit 1
-. "$CONF/.shell"
-if [ ! -x "$ENGINE/tenx" ]; then
-	echo "tenx_pipe: no executable tenx in $ENGINE; set engine in [tenx_pipe://templates]" >&2
+NL='
+'
+STARTED=
+# die <message>: ends the input. splunkd writes the message to splunkd.log.
+die() {
+	echo "tenx_pipe: $1" >&2
+	stop_engines $STARTED
 	exit 1
-fi
-
-# use <n>: takes up the source stanza <n>, whose state is in the folder $DIR. keep puts it back.
-use() {
-	I=$1
-	eval "NAME=\$NAME_$I FIELDS=\$FIELDS_$I PID=\$PID_$I SINCE=\$SINCE_$I DELAY=\$DELAY_$I W=\$W_$I R=\$R_$I POS=\$POS_$I BLOCK=\$BLOCK_$I"
-	DIR="$CKPT/$NAME"; SPOOL="$DIR/spool"
 }
-keep() { eval "PID_$I=\$PID SINCE_$I=\$SINCE DELAY_$I=\$DELAY W_$I=\$W R_$I=\$R POS_$I=\$POS BLOCK_$I=\$BLOCK"; }
-
+# ours <pid>: whether the process runs and is an engine of this input
+ours() { { tr '\0' ' ' < "/proc/$1/cmdline" | grep -qF "splunkUFSettings $CKPT/"; } 2>/dev/null; }
 # stop_engines <pid>...: SIGTERM lets an engine write the lines it has read. They then have five
 # seconds together.
 stop_engines() {
@@ -94,26 +92,57 @@ stop_engines() {
 	kill -TERM "$@" 2>/dev/null
 	n=0
 	for p in "$@"; do
-		while [ "$n" -lt 25 ] && kill -0 "$p" 2>/dev/null; do sleep 0.2; n=$((n + 1)); done
+		while [ "$n" -lt 25 ] && ours "$p"; do sleep 0.2; n=$((n + 1)); done
 	done
-	kill -KILL "$@" 2>/dev/null
+	for p in "$@"; do ours "$p" && kill -KILL "$p" 2>/dev/null; done
 }
 
-# An engine left by an earlier start reads the same files and writes to the same spool.
+MISSING=
+for tool in awk cat cut flock grep head id ls mkdir mktemp mv rm sed sleep tail tr wc; do
+	command -v "$tool" >/dev/null 2>&1 || MISSING="$MISSING $tool"
+done
+[ -z "$MISSING" ] || die "this host lacks commands the input needs:$MISSING"
+tail --pid=$$ -s 0.2 --max-unchanged-stats=1 -q -n 0 /dev/null 2>/dev/null || die "the input needs the tail of GNU coreutils"
+[ -r /proc/net/tcp ] && [ -r /proc/$$/stat ] || die "the input needs /proc"
+[ "$(id -u)" != 0 ] || die "the input does not run as root; run the forwarder as a user of its own"
+
+CONF=$(mktemp -d) || die "cannot create a temporary folder"
+trap 'rm -rf "$CONF"' EXIT
+awk -v home="${BIN%/*}" -v out="$CONF" -f "$BIN/tenx_pipe.awk" || exit 1
+COMPLETE=
+. "$CONF/.shell"
+[ -n "$COMPLETE" ] || die "cannot write to the temporary folder $CONF"
+[ -x "$ENGINE/tenx" ] || die "no executable tenx in $ENGINE; set engine in [tenx_pipe://templates]"
+
+# Two instances would read the same files and write to the same spool.
+( mkdir -p "$CKPT" && : >> "$CKPT/.lock" ) 2>/dev/null || die "cannot write to $CKPT"
+exec 9>> "$CKPT/.lock"
+flock -w 30 9 || die "another instance of this input runs on $CKPT"
 LEFT=
-for f in "$CKPT"/*/engine.pid; do
-	[ -s "$f" ] || continue
-	old=$(cat "$f")
-	if tr '\0' ' ' < "/proc/$old/cmdline" 2>/dev/null | grep -qF "splunkUFSettings $CKPT/"; then
-		echo "tenx_pipe: stopping the engine $old left by an earlier start" >&2
-		LEFT="$LEFT $old"
-	fi
-	rm -f "$f"
+for f in $(grep -laF "$CKPT/" /proc/[0-9]*/cmdline 2>/dev/null); do
+	p=${f#/proc/}; p=${p%/cmdline}
+	ours "$p" || continue
+	echo "tenx_pipe: stopping the engine $p left by an earlier start" >&2
+	LEFT="$LEFT $p"
 done
 stop_engines $LEFT
-for old in $LEFT; do
-	while kill -0 "$old" 2>/dev/null; do sleep 1; done
+for p in $LEFT; do
+	n=0
+	while ours "$p"; do
+		[ "$n" -lt 30 ] || die "the engine $p left by an earlier start does not end"
+		sleep 1; n=$((n + 1))
+	done
 done
+
+# use <n>: takes up the source stanza <n>, whose state is in the folder $DIR. keep puts it back.
+VARS="PID SINCE DELAY W R POS BLOCK HIST SAVED CLOSED CLOSED_SAVED STALE"
+use() {
+	I=$1
+	eval "NAME=\$NAME_$I FIELDS=\$FIELDS_$I READ=\$READ_$I"
+	for v in $VARS; do eval "$v=\$${v}_$I"; done
+	DIR="$CKPT/$NAME"; SPOOL="$DIR/spool"
+}
+keep() { for v in $VARS; do eval "${v}_$I=\$$v"; done; }
 
 # splunkd points its children at its own libraries and OpenSSL. The engine does not take them.
 unset LD_LIBRARY_PATH OPENSSL_CONF OPENSSL_MODULES SSL_CERT_FILE LDAPCONF
@@ -124,15 +153,20 @@ export TENX_DRAIN_TIMEOUT_MS=3000
 # this script copies them to stdout. While the forwarder has no working connection to an indexer
 # the script copies nothing: what splunkd takes then is held in memory only, and a restart loses
 # it.
-# State, in $CKPT/<stanza>/spool:
+# The script works from its variables, and the files are for the next start. A file that cannot be
+# written, as on a full disk, is written later. Without it the next start sends more events again.
+# In $CKPT/<stanza>/spool:
 #   events, events.<n>  the spool; events is the piece the engine writes, number $W
-#   seq                 $W
-#   sent                "<uptime> <piece> <offset>" after each copy
-#   closed              "<splunkd> <piece> <offset>": the connection is down, and a new splunkd
-#                       starts from this place, $REPLAY seconds before it was seen to be down
-# and in $CKPT: .indexers and .down, the indexer addresses and the state of tenx_gate.awk.
+#   sent                $HIST: "<uptime> <piece> <offset> ." after each copy
+#   closed              "<splunkd> $CLOSED", a piece and an offset: the connection is down, and a
+#                       new splunkd starts from this place, $REPLAY seconds before it was seen to
+#                       be down
+# In $CKPT:
+#   .run                "<splunkd> <time it started> $KIND" of the last run
 LOGS="${SPLUNK_HOME:-$BIN/../../../..}/var/log/splunk"
 PIECE=$((LIMIT / 8)); [ "$PIECE" -gt 16777216 ] && PIECE=16777216
+# The events go to file descriptor 4, so that a copy can return its count on stdout.
+exec 4>&1
 
 PARENT=$PPID
 SPLUNKD=$(cut -d' ' -f4 "/proc/$PARENT/stat" 2>/dev/null)
@@ -140,43 +174,72 @@ SPLUNKD=$(cut -d' ' -f4 "/proc/$PARENT/stat" 2>/dev/null)
 RUN="${SPLUNKD:-$PARENT}.$(cut -d' ' -f22 "/proc/${SPLUNKD:-$PARENT}/stat" 2>/dev/null)"
 
 uptime() { read -r NOW _ < /proc/uptime; NOW=${NOW%.*}; }
+# put <file> <text>: replaces the file as a whole, and fails when it cannot write all of the text
+put() {
+	{ printf '%s\n' "$2" > "$1.new" && [ "$(cat "$1.new"; echo .)" = "$2$NL." ] && mv -f "$1.new" "$1"; } 2>/dev/null
+}
 # mark <time>: the place in the spool where copying stood at that time
-mark() { awk -v t="$1" 'NR == 1 || $1 <= t { m = $2 " " $3 } END { print m }' "$SPOOL/sent"; }
+mark() { echo "$HIST" | awk -v t="$1" 'NR == 1 || $1 <= t { m = $2 " " $3 } END { print m }'; }
 size() { if [ -e "$1" ]; then wc -c < "$1"; else echo 0; fi; }
 piece() { if [ "$1" -lt "$W" ]; then echo "$SPOOL/events.$1"; else echo "$SPOOL/events"; fi; }
+pieces() { ls "$SPOOL" | sed -n 's/^events\.\([0-9][0-9]*\)$/\1/p'; }
 
-# The start of the last stop splunkd logged, when splunkd then gave up on events it still held.
-forced_stop() {
-	cat "$LOGS/splunkd.log.1" "$LOGS/splunkd.log" 2>/dev/null | tail -n 20000 | awk '
-		/ Shutdown \[.*\] - Shutting down splunkd/ { stop = $1 "T" $2; forced = 0; starts = 0 }
-		/ - Splunkd starting / { starts++ }
+splunkd_log() { cat "$LOGS/splunkd.log.1" "$LOGS/splunkd.log" 2>/dev/null; }
+# crashed <time>: whether the splunkd that started at this time ended without sending all it held.
+# When its start is no longer in the log, its lines are those before the first start there.
+crashed() {
+	[ "$(splunkd_log | awk -v start="$1" '
+		/ - Splunkd starting / {
+			if (mine) { ok = clean && !forced; found = 1 }
+			else if (!n && !found) ok = clean && !forced
+			n++; clean = forced = 0
+			mine = $1 "T" $2 == start
+		}
 		/ TcpOutputProc .*Forcing TcpOutputGroups to shutdown after timeout/ { forced = 1 }
-		END { if (forced && starts < 2) print stop }'
+		/ Shutdown +\[[^]]*\] - Shutdown complete in / || / loader +\[[^]]*\] - All pipelines finished/ { clean = 1 }
+		END {
+			if (mine || !n) ok = clean && !forced
+			print ok ? "clean" : "crashed"
+		}')" != clean ]
 }
 
 # resume: finds the place in the spool where copying goes on
 resume() {
-	W=1; [ -s "$SPOOL/seq" ] && read -r W < "$SPOOL/seq"
-	[ -e "$SPOOL/events.$W" ] && W=$((W + 1))
-	R=$W; POS=0
-	if [ -s "$SPOOL/sent" ]; then
-		read -r T R POS <<EOT
-$(tail -n 1 "$SPOOL/sent")
+	HIST=$(awk 'NF == 4 && $4 == "." && ($1 $2 $3) !~ /[^0-9]/' "$SPOOL/sent" 2>/dev/null)
+	CLOSED=; CLOSED_SAVED=; STALE=; T=; R=; POS=0
+	[ -z "$HIST" ] || read -r T R POS _ <<EOT
+${HIST##*"$NL"}
 EOT
-		FSEEN=; [ -s "$SPOOL/forced" ] && read -r FSEEN < "$SPOOL/forced"
-		if [ -s "$SPOOL/closed" ]; then
-			read -r OLD MR MP < "$SPOOL/closed"
-			[ "$OLD" = "$RUN" ] || { R=$MR; POS=$MP; rm -f "$SPOOL/closed"; }
-		elif [ -n "$F" ] && [ "$F" != "$FSEEN" ]; then
-			read -r R POS <<EOT
+	if [ -s "$SPOOL/closed" ]; then
+		read -r OLD MR MP < "$SPOOL/closed"
+		if [ "$OLD" = "$RUN" ]; then CLOSED="$MR $MP"; CLOSED_SAVED=1; else R=$MR; POS=$MP; STALE=1; fi
+	elif [ -n "$CRASHED" ] && [ -n "$R" ]; then
+		read -r R POS <<EOT
 $(mark $((T - REPLAY)))
 EOT
-		fi
-		[ -n "$F" ] && echo "$F" > "$SPOOL/forced"
 	fi
-	[ -e "$(piece "$R")" ] || { [ "$R" -ge "$W" ] || POS=0; }
-	echo "0 $R $POS" > "$SPOOL/sent.new" && mv "$SPOOL/sent.new" "$SPOOL/sent"
-	echo "$W" > "$SPOOL/seq"
+	# A piece that is gone was sent, and copying goes on with the next one.
+	read -r NEXT HIGH <<EOT
+$(pieces | awk -v r="${R:-0}" '$1 + 0 >= r + 0 && (!n || $1 + 0 < n) { n = $1 + 0 } $1 + 0 > h { h = $1 + 0 } END { print n + 0, h + 0 }')
+EOT
+	W=$((HIGH + 1)); [ "${R:-0}" -gt "$W" ] && W=$R
+	[ "$NEXT" -gt 0 ] || NEXT=$W
+	[ "$NEXT" = "$R" ] || { R=$NEXT; POS=0; }
+	[ "$POS" -le "$(size "$(piece "$R")")" ] || POS=0
+	HIST="0 $R $POS ."
+	save
+}
+# save: writes $HIST. The place an earlier splunkd left in `closed` has then been taken over.
+save() {
+	put "$SPOOL/sent" "$HIST" || { SAVED=; return 0; }
+	SAVED=1
+	[ -z "$STALE" ] || { rm -f "$SPOOL/closed"; STALE=; }
+}
+# save_run: writes .run once the places of all stanzas are saved
+save_run() {
+	[ "$RUN_SAVED" = "$RUN $BEGAN $KIND" ] && return
+	for s in $SOURCES; do eval "[ -n \"\$SAVED_$s\" ]" || return; done
+	put "$CKPT/.run" "$RUN $BEGAN $KIND" && RUN_SAVED="$RUN $BEGAN $KIND"
 }
 
 DEATHSIG=
@@ -188,10 +251,9 @@ start_engine() {
 	cd "$DIR" || return
 	TENX_LOG_PATH="$DIR/log/" $DEATHSIG "$ENGINE/tenx" -Xmx1g \
 		@run/input/forwarder/splunkUF @apps/receiver receiverOptimize true groupJoinLines false \
-		varMaxRecurIndexes 0 timestampZone UTC timestampMaxPerObject 1 \
-		${FIELDS:+"@run/fields/$FIELDS.yaml"} splunkUFSettings "$DIR/engine.conf" >/dev/null &
+		varMaxRecurIndexes 0 timestampZone UTC timestampMaxPerObject 1 forwarderInputBytesLimit "$READ" \
+		${FIELDS:+"@run/fields/$FIELDS.yaml"} splunkUFSettings "$DIR/engine.conf" >/dev/null 4>&- 9>&- &
 	PID=$!
-	echo "$PID" > "$DIR/engine.pid"
 }
 # supervise: starts an engine that ended again after ten seconds. The wait doubles, up to five
 # minutes, while the engine ends within a minute of its start.
@@ -208,68 +270,115 @@ supervise() {
 	fi
 }
 
-printf '<stream>\n'
-F=$(forced_stop)
-for s in $SOURCES; do
-	use "$s"
-	mkdir -p "$SPOOL" "$DIR/log" && mv "$CONF/$NAME" "$DIR/engine.conf" || exit 1
-	BLOCK=262144; DELAY=5
-	resume
-	start_engine
-	keep
-done
-rm -rf "$CONF"
-trap - EXIT
-
 # A stop waits for the piece being copied, so that its place is recorded.
 STOP=; DOWN=; ENDED=
 trap 'STOP=1; ENDED=1' TERM INT HUP
 trap 'STOP=1; DOWN=1' USR1
 
+# KIND is tcp for a forwarder that sends to indexers over TCP, open for one that sends over HTTP or
+# not at all, and empty while that is not known.
+KIND=; INDEXERS=; DOWNS=; RUN_SAVED=; CRASHED=
+BEGAN=$(splunkd_log | awk '/ - Splunkd starting / { t = $1 "T" $2 } END { print t == "" ? "-" : t }')
+if [ -s "$CKPT/.run" ]; then
+	read -r OLD T K < "$CKPT/.run"
+	if [ "$OLD" = "$RUN" ]; then KIND=$K; elif crashed "$T"; then CRASHED=1; fi
+fi
+
+printf '<stream>\n'
+for s in $SOURCES; do
+	use "$s"
+	mkdir -p "$SPOOL" "$DIR/log" || die "cannot create $SPOOL"
+	SETTINGS=$(cat "$CONF/$NAME")
+	[ "$(cat "$DIR/engine.conf" 2>/dev/null)" = "$SETTINGS" ] || put "$DIR/engine.conf" "$SETTINGS" ||
+		die "cannot write $DIR/engine.conf"
+	BLOCK=262144; DELAY=5
+	resume
+	start_engine
+	STARTED="$STARTED $PID"
+	keep
+done
+save_run
+rm -rf "$CONF"
+trap - EXIT
+
 # As splunkd sends SIGTERM to its inputs it closes its outputs, and it drops what an input
 # writes from then on. It logs the shutdown first, so that line ends the copying. The script
 # then waits for the SIGTERM, because splunkd starts an input that exits again.
-tail --pid=$$ -s 0.2 --max-unchanged-stats=1 -q -n 0 -F "$LOGS/splunkd.log" "$LOGS/splunkd_stderr.log" 2>/dev/null | {
-	grep -q -m 1 -E '^[-0-9]+ [0-9:.]+ [-+0-9]+ ([A-Z]+ +Shutdown +\[[0-9]+ Shutdown\] - Shutting down splunkd|Interrupt signal received)' && kill -USR1 $$
-} >/dev/null &
+SHUTDOWN='^[-0-9]+ [0-9:.]+ [-+0-9]+ [A-Z]+ +Shutdown +\[[0-9]+ Shutdown\] - Shutting down splunkd'
+{ tail --pid=$$ -s 0.2 --max-unchanged-stats=1 -q -n 0 -F "$LOGS/splunkd.log" "$LOGS/splunkd_stderr.log" 2>/dev/null | {
+	grep -q -m 1 -E "$SHUTDOWN|^[-0-9]+ [0-9:.]+ [-+0-9]+ Interrupt signal received" && kill -USR1 $$
+}; } >/dev/null 4>&- 9>&- &
+# going_down: whether splunkd has logged its shutdown
+going_down() {
+	[ -n "$DOWN" ] || tail -c 200000 "$LOGS/splunkd.log" 2>/dev/null |
+		grep -aE "$SHUTDOWN| - Splunkd starting " | tail -n 1 | grep -q 'Shutting down'
+}
 
-# The addresses of the indexers, from the connections splunkd has logged. The file is empty when
-# this splunkd has not set up its output to indexers, as on a forwarder that sends over HTTP. It
-# holds 0.0.0.0:0, an address no connection has, until the first connection to an indexer.
+# known: finds KIND and the addresses of the indexers in the lines of splunkd.log since the last
+# start of splunkd
 known() {
-	{ if [ "$LOOP" -le 20 ]; then
-		cat "$LOGS/splunkd.log.1" "$LOGS/splunkd.log"
+	FOUND=$(if [ "$LOOP" -le 20 ] || [ -z "$KIND" ]; then
+		splunkd_log
 	else
-		sed 's/^/Connected to idx=/' "$CKPT/.indexers"; tail -c 500000 "$LOGS/splunkd.log"
-	fi; } 2>/dev/null | awk '
-		/ - Splunkd starting / { tcp = 0; none = 0 }
-		/ TcpOutputProc .*tcpout group / { tcp = 1 }
+		tail -c 500000 "$LOGS/splunkd.log" 2>/dev/null
+	fi | awk '
+		/ - Splunkd starting / { start = 1; group = none = conn = 0 }
+		/ TcpOutputProc .*tcpout group / { group = 1 }
 		/ TcpOutputProc .*_isHttpOutConfigured=NOT_CONFIGURED/ { none = 1 }
-		/^Connected to idx=0\.0\.0\.0:0$/ { tcp = 1; none = 1; next }
-		/Connected to idx=/ { some = 1 }
-		/Connected to idx=[0-9.]+:[0-9]+/ {
-			tcp = 1; match($0, /idx=[0-9.]+:[0-9]+/); a[substr($0, RSTART + 4, RLENGTH - 4)] = 1
+		match($0, /Connected to idx=([0-9.]+|\[[0-9A-Fa-f:.]+(%[^]]*)?\]):[0-9]+/) {
+			conn = 1; a[substr($0, RSTART + 17, RLENGTH - 17)] = 1
 		}
 		END {
-			if (tcp) for (k in a) print k
-			if (tcp && none && !some) print "0.0.0.0:0"
-		}' > "$CKPT/.indexers.new"
-	mv "$CKPT/.indexers.new" "$CKPT/.indexers"
-}
-gate() {
-	{ [ "$G" = closed ] || [ ! -s "$CKPT/.indexers" ]; } && [ $((LOOP % 4)) = 0 ] && known
-	G=$(cat /proc/net/tcp /proc/net/tcp6 2>/dev/null |
-		awk -v state="$CKPT/.down.new" -f "$BIN/tenx_gate.awk" "$CKPT/.indexers" "$CKPT/.down" -)
-	mv "$CKPT/.down.new" "$CKPT/.down"
+			print conn || (group && none) ? "tcp" : start ? "open" : "none"
+			for (k in a) print "known", k
+		}')
 	# splunkd sets up its output in its first seconds.
-	[ -s "$CKPT/.indexers" ] || [ "$LOOP" -gt 20 ] || G=closed
+	case "$FOUND" in
+	tcp*) KIND=tcp ;;
+	open*) [ -n "$KIND" ] || [ "$LOOP" -le 20 ] || KIND=open ;;
+	esac
+	case "$FOUND" in
+	*"$NL"*) INDEXERS=$(printf '%s\n%s\n' "$INDEXERS" "${FOUND#*"$NL"}" | awk 'NF && !seen[$0]++') ;;
+	esac
+}
+# gate: sets G to open or closed, or to nothing when the connections could not be read
+gate() {
+	if [ "$KIND" != tcp ] || [ "$G" != open ]; then
+		n=4; [ -z "$KIND" ] && [ "$LOOP" -gt 40 ] && n=20
+		[ $((LOOP % n)) = 0 ] && known
+	fi
+	case "$KIND" in
+	tcp)
+		FOUND=$({ echo "$INDEXERS"; echo "$DOWNS"; cat /proc/net/tcp /proc/net/tcp6; } 2>/dev/null | awk -f "$BIN/tenx_gate.awk")
+		G=${FOUND%%"$NL"*}
+		case "$G" in
+		open | closed) DOWNS=; case "$FOUND" in *"$NL"*) DOWNS=${FOUND#*"$NL"} ;; esac ;;
+		*) G= ;;
+		esac
+		;;
+	open) G=open ;;
+	*)
+		G=closed
+		[ "$LOOP" -gt 20 ] && say "splunkd.log does not show where the forwarder sends; the events wait on disk"
+		;;
+	esac
+}
+# say <message>: at most once in ten minutes
+SAID=
+say() {
+	uptime
+	[ -z "$SAID" ] || [ $((NOW - SAID)) -ge 600 ] || return
+	SAID=$NOW
+	echo "tenx_pipe: $1" >&2
 }
 # hold: keeps the place in the spool from which a new splunkd starts while the gate is closed
 hold() {
 	if [ "$G" = closed ]; then
-		[ -e "$SPOOL/closed" ] || { uptime; echo "$RUN $(mark $((NOW - REPLAY)))" > "$SPOOL/closed"; }
-	elif [ "$G" = open ] && [ -z "$STOP" ]; then
-		rm -f "$SPOOL/closed"
+		[ -n "$CLOSED" ] || { uptime; CLOSED=$(mark $((NOW - REPLAY))); CLOSED_SAVED=; }
+		[ -n "$CLOSED_SAVED" ] || { put "$SPOOL/closed" "$RUN $CLOSED" && CLOSED_SAVED=1 && STALE=; }
+	elif [ "$G" = open ] && [ -z "$STOP" ] && [ -n "$CLOSED" ]; then
+		[ -n "$STALE" ] || rm -f "$SPOOL/closed"
+		CLOSED=; CLOSED_SAVED=
 	fi
 }
 # finished: whether piece $R gets no more bytes, which is so once the engine writes a later one.
@@ -283,44 +392,60 @@ copy() {
 		R=$((R + 1)); POS=0
 		return 0
 	fi
-	rm -f "$SPOOL/count"
-	tail -c +$((POS + 1)) "$f" | head -c "$BLOCK" | LC_ALL=C awk -v count="$SPOOL/count" -f "$BIN/tenx_send.awk"
-	c=0; [ -s "$SPOOL/count" ] && read -r c < "$SPOOL/count"
-	if [ "$c" = 0 ]; then
+	c=$(tail -c +$((POS + 1)) "$f" | head -c "$BLOCK" | LC_ALL=C awk -f "$BIN/tenx_send.awk" 2>&1 >&4)
+	case "$c" in
+	'' | *[!0-9]*)
+		say "a copy to the forwarder failed and is tried again${c:+: $c}"
+		return 1
+		;;
+	0)
 		if [ $((n - POS)) -gt "$BLOCK" ]; then
 			BLOCK=$((BLOCK * 4))
 			return 0
 		fi
 		# A finished piece may end in an event that an engine killed while writing left cut.
-		finished && [ -s "$SPOOL/count" ] && [ "$(size "$f")" = "$n" ] || return 1
+		finished && [ "$(size "$f")" = "$n" ] || return 1
 		c=$((n - POS))
-	fi
+		;;
+	*)
+		# splunkd may have dropped this block, so the next start sends it again.
+		going_down && { STOP=1; DOWN=1; return 1; }
+		;;
+	esac
 	BLOCK=262144; POS=$((POS + c)); uptime
-	echo "$NOW $R $POS" >> "$SPOOL/sent"
+	HIST="$HIST$NL$NOW $R $POS ."
+	[ -z "$SAVED" ] || { echo "$NOW $R $POS ." >> "$SPOOL/sent"; } 2>/dev/null || SAVED=
 }
 # tidy: starts a new piece when the current one is full, and removes pieces no longer needed
 tidy() {
-	if [ "$(size "$SPOOL/events")" -gt "$PIECE" ]; then
-		mv "$SPOOL/events" "$SPOOL/events.$W"; W=$((W + 1)); echo "$W" > "$SPOOL/seq"
-	fi
+	[ "$(size "$SPOOL/events")" -gt "$PIECE" ] && mv "$SPOOL/events" "$SPOOL/events.$W" && W=$((W + 1))
 	uptime
-	awk -v t=$((NOW - REPLAY)) '$1 <= t { old = $0; next } { if (old != "") print old; old = ""; print }
-		END { if (old != "") print old }' "$SPOOL/sent" > "$SPOOL/sent.new" && mv "$SPOOL/sent.new" "$SPOOL/sent"
-	read -r _ KEEP _ < "$SPOOL/sent"
-	[ -s "$SPOOL/closed" ] && read -r _ KEEP _ < "$SPOOL/closed"
-	for f in $(ls "$SPOOL" | sed -n 's/^events\.//p'); do
-		[ "$f" -lt "$KEEP" ] && rm -f "$SPOOL/events.$f"
+	KEPT=$(echo "$HIST" | awk -v t=$((NOW - REPLAY)) '
+		$1 <= t { old = $0; next }
+		{ if (old != "") print old; old = ""; print }
+		END { if (old != "") print old }')
+	[ -n "$KEPT" ] || return
+	[ "$KEPT" = "$HIST" ] && [ -n "$SAVED" ] || { HIST=$KEPT; save; }
+	read -r _ KEEP _ <<EOT
+$HIST
+EOT
+	[ -n "$CLOSED" ] && KEEP=${CLOSED%% *}
+	for f in $(pieces); do
+		[ "$f" -lt "$KEEP" ] || continue
+		# The next start numbers the pieces from the last one here, unless `sent` tells it.
+		[ -z "$SAVED" ] && [ "$f" = $((W - 1)) ] && continue
+		rm -f "$SPOOL/events.$f"
 	done
 }
 
-LOOP=0; G=; : > "$CKPT/.indexers"; : > "$CKPT/.down"
+LOOP=0; G=
 # splunkd's process runner can outlive splunkd for a few seconds, so the script also watches
 # splunkd itself.
 splunkd_runs() {
 	[ "$(cut -d' ' -f4 /proc/$$/stat)" = "$PARENT" ] && { [ -z "$SPLUNKD" ] || kill -0 "$SPLUNKD" 2>/dev/null; }
 }
 # A signal ends the pause at once.
-pause() { sleep 0.5 >/dev/null & wait $!; }
+pause() { sleep 0.5 >/dev/null 4>&- 9>&- & wait $!; }
 while [ -z "$STOP" ] && splunkd_runs; do
 	gate
 	more=
@@ -332,6 +457,7 @@ while [ -z "$STOP" ] && splunkd_runs; do
 		[ -z "$STOP" ] && supervise
 		keep
 	done
+	[ $((LOOP % 20)) = 0 ] && save_run
 	LOOP=$((LOOP + 1))
 	[ -n "$more" ] && continue
 	pause
@@ -339,9 +465,8 @@ done
 
 exec 2>/dev/null
 PIDS=
-for s in $SOURCES; do use "$s"; PIDS="$PIDS $PID"; done
+for s in $SOURCES; do use "$s"; PIDS="$PIDS $PID"; [ -n "$SAVED" ] || save; done
 stop_engines $PIDS
-rm -f "$CKPT"/*/engine.pid
 if [ -n "$DOWN" ]; then
 	while [ -z "$ENDED" ] && splunkd_runs; do pause; done
 	STOP=1

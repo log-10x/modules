@@ -21,4 +21,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
+      - name: Mount a small file system for the tests of a full disk
+        run: |
+          sudo mkdir /mnt/small
+          sudo mount -t tmpfs -o size=6m,mode=1777 tmpfs /mnt/small
       - run: node --test tests/
+        env:
+          TENX_PIPE_SMALL: /mnt/small

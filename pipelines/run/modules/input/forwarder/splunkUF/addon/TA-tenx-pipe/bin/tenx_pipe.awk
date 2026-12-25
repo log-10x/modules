@@ -58,6 +58,7 @@ END {
 		h = val[k, "host"]; if (h == "" || h ~ /^\$/) h = server_host
 		format = val[k, "format"]; if (format == "") format = "text"
 		if (format == "rfs" && p == "") p = "/opt/tenx/rfs/year=*/month=*/day=*/sourcetype=*/*.ndjson"
+		read = val[k, "read_limit"]; if (read == "") read = "2M"
 		if (st == "") st = format == "rfs" ? "head" : "end"
 		e = ""
 		if (!word(s) || s ~ /^\./) e = "the stanza name may hold only letters, digits and _ . : -, and may not begin with ."
@@ -71,6 +72,7 @@ END {
 		else if (format == "rfs" && es != "") e = "event_start is for format = text only"
 		else if (st != "end" && st != "head") e = "start must be end or head"
 		else if (fields != "" && fields !~ /^[A-Za-z0-9_-]+$/) e = "fields must be the name of a field profile, such as sysmon"
+		else if (!size(read) || bytes(read) + 0 > 2147483647) e = "read_limit must be a size below 2G, such as 20M, or 0 for no limit"
 		if (e != "") { warn("[tenx_pipe://" s "] skipped: " e); continue }
 
 		settings = out "/" s
@@ -87,12 +89,13 @@ END {
 		set("spool", ckpt "/" s "/spool")
 		set("positions", ckpt "/" s "/positions")
 		set("limit", bytes(limit))
-		close(settings)
+		if (close(settings) != 0) { warn("cannot write to the temporary folder " out); exit 1 }
 
 		sources++
 		list = list " " sources
 		print "NAME_" sources "=" shq(s) > shell
 		print "FIELDS_" sources "=" shq(fields) > shell
+		print "READ_" sources "=" (bytes(read) + 0 ? bytes(read) "B" : 0) > shell
 	}
 	if (!sources) { fatal("enable a source stanza with a path"); exit 1 }
 
@@ -100,7 +103,8 @@ END {
 	print "CKPT=" shq(ckpt) > shell
 	print "ENGINE=" shq(engine) > shell
 	print "LIMIT=" bytes(limit) > shell
-	print "REPLAY=" replay > shell
+	print "REPLAY=" sprintf("%.0f", replay) > shell
+	print "COMPLETE=1" > shell
 	close(shell)
 	exit 0
 }

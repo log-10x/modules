@@ -212,7 +212,9 @@ The add-on can also run on a heavy forwarder. The heavy forwarder writes the cho
 
 ## Windows hosts { #file-relay }
 
-The add-on runs on Linux only. Send the events of Windows hosts through a [heavy forwarder](#receiver-beside-a-heavy-forwarder) on Linux that runs the add-on.
+The add-on runs on Linux only. For Windows events, run it on a Linux [heavy forwarder](#receiver-beside-a-heavy-forwarder) that receives them.
+
+That route takes events with the sourcetypes `XmlWinEventLog` and `WinEventLog`, and an event of several lines stays one event. For `WinEventLog`, add a `[WinEventLog]` stanza to `props.conf` with the same `TRANSFORMS-zzz_tenx` line.
 
 ## Restarts and outages
 

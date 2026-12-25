@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer, connect } from 'node:net';
-import { appendFileSync, chmodSync, closeSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync, existsSync } from 'node:fs';
+import { appendFileSync, chmodSync, closeSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -759,7 +759,7 @@ test('the input refuses a host without its commands, and root', { skip: !linux }
     assert.ok(!existsSync(f.spool));
     return p.err();
   };
-  assert.match(await ends(commands(['flock', 'mktemp'])), /lacks commands the input needs: flock mktemp\n/);
+  assert.match(await ends(commands(['ln', 'mktemp'])), /lacks commands the input needs: ln mktemp\n/);
   assert.match(await ends(commands([], { tail: 'exit 1' })), /needs the tail of GNU coreutils/);
   assert.match(await ends(commands([], { id: 'echo 0' })), /does not run as root/);
   f.close();
@@ -793,12 +793,16 @@ test('an engine in another PID namespace is left alone', { skip: !linux }, async
   assert.ok(p.numbers().length > 10, p.err());
 });
 
-test('a file system without locks is named', { skip: !linux }, async () => {
-  const f = await forwarder();
-  const p = await f.start(0, {}, QUIET, undefined, {}, commands([], { flock: 'exit 71' }));
-  await p.closed;
-  f.close();
-  assert.match(p.err(), /needs a file system with file locks/);
+test('the lock of an instance that is gone is taken over', { skip: !linux }, async () => {
+  const [start, ns] = [readFileSync('/proc/self/stat', 'utf8').split(' ')[21], readlinkSync('/proc/self/ns/pid')];
+  for (const owner of [`${process.pid} 1 ${ns}`, `${process.pid} ${start} pid:[1]`, `4194305 ${start} ${ns}`]) {
+    const f = await forwarder();
+    symlinkSync(owner, join(f.ckpt, '.lock'));
+    const p = await f.start(3000);
+    await p.stop();
+    f.close();
+    assert.ok(p.numbers().length > 10, owner + p.err());
+  }
 });
 
 test('the addresses of the indexers outlast their lines in splunkd.log', { skip: !linux }, async () => {

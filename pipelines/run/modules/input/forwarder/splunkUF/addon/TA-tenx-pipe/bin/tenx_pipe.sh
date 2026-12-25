@@ -86,7 +86,7 @@ die() {
 # ours <pid>: whether the process runs and is an engine of this input. A host also sees the processes
 # of its containers, where another forwarder can have the same folders.
 ours() {
-	[ -O "/proc/$1" ] && [ "$(readlink "/proc/$1/ns/pid")" = "$(readlink /proc/$$/ns/pid)" ] || return
+	[ -O "/proc/$1" ] && [ "$(readlink "/proc/$1/ns/pid")" = "$NS" ] || return
 	{ tr '\0' ' ' < "/proc/$1/cmdline" | grep -qF "splunkUFSettings $CKPT/"; } 2>/dev/null
 }
 # stop_engines <pid>...: SIGTERM lets an engine write the lines it has read. They then have five
@@ -102,7 +102,7 @@ stop_engines() {
 }
 
 MISSING=
-for tool in awk cat cut flock grep head id ls mkdir mktemp mv readlink rm sed sleep tail tr wc; do
+for tool in awk cat cut grep head id ln ls mkdir mktemp mv readlink rm sed sleep tail tr wc; do
 	command -v "$tool" >/dev/null 2>&1 || MISSING="$MISSING $tool"
 done
 [ -z "$MISSING" ] || die "this host lacks commands the input needs:$MISSING"
@@ -119,14 +119,33 @@ COMPLETE=
 [ -x "$ENGINE/tenx" ] || die "no executable tenx in $ENGINE; set engine in [tenx_pipe://templates]"
 
 # Two instances would read the same files and write to the same spool.
-( mkdir -p "$CKPT" && : >> "$CKPT/.lock" ) 2>/dev/null || die "cannot write to $CKPT"
-exec 9>> "$CKPT/.lock"
-flock -w 30 9
-case $? in
-0) ;;
-1) die "another instance of this input runs on $CKPT" ;;
-*) die "cannot lock $CKPT/.lock; the input needs a file system with file locks" ;;
-esac
+# The lock is a symbolic link that names its owner, which a full disk still takes. The next start
+# removes the lock of an owner that is gone.
+NS=$(readlink /proc/$$/ns/pid)
+started() { cut -d' ' -f22 "/proc/$1/stat" 2>/dev/null; }
+LOCK="$$ $(started $$) $NS"
+# owner_runs <pid> <start> <namespace>
+owner_runs() {
+	[ "$3" = "$NS" ] && [ "$(started "$1")" = "$2" ] && [ "$(cut -d' ' -f3 "/proc/$1/stat" 2>/dev/null)" != Z ]
+}
+mkdir -p "$CKPT" 2>/dev/null
+n=0
+while :; do
+	if ln -s "$LOCK" "$CKPT/.lock" 2>/dev/null; then
+		sleep 0.3
+		[ "$(readlink "$CKPT/.lock")" = "$LOCK" ] && break
+	fi
+	OWNER=$(readlink "$CKPT/.lock") || [ "$n" -lt 3 ] || die "cannot write to $CKPT"
+	if [ -n "$OWNER" ] && owner_runs $OWNER; then
+		[ "$n" -lt 30 ] || die "another instance of this input runs on $CKPT"
+		sleep 1
+	elif [ -n "$OWNER" ]; then
+		[ "$(readlink "$CKPT/.lock")" = "$OWNER" ] && rm -f "$CKPT/.lock"
+	else
+		sleep 1
+	fi
+	n=$((n + 1))
+done
 LEFT=
 for f in $(grep -laF "$CKPT/" /proc/[0-9]*/cmdline 2>/dev/null); do
 	p=${f#/proc/}; p=${p%/cmdline}
@@ -262,7 +281,7 @@ start_engine() {
 	TENX_LOG_PATH="$DIR/log/" $DEATHSIG "$ENGINE/tenx" -Xmx1g \
 		@run/input/forwarder/splunkUF @apps/receiver receiverOptimize true groupJoinLines false \
 		varMaxRecurIndexes 0 timestampZone UTC timestampMaxPerObject 1 forwarderInputBytesLimit "$READ" \
-		${FIELDS:+"@run/fields/$FIELDS.yaml"} splunkUFSettings "$DIR/engine.conf" >/dev/null 4>&- 9>&- &
+		${FIELDS:+"@run/fields/$FIELDS.yaml"} splunkUFSettings "$DIR/engine.conf" >/dev/null 4>&- &
 	PID=$!
 }
 # supervise: starts an engine that ended again after ten seconds. The wait doubles, up to five
@@ -317,7 +336,7 @@ trap - EXIT
 SHUTDOWN='^[-0-9]+ [0-9:.]+ [-+0-9]+ [A-Z]+ +Shutdown +\[[0-9]+ Shutdown\] - Shutting down splunkd'
 { tail --pid=$$ -s 0.2 --max-unchanged-stats=1 -q -n 0 -F "$LOGS/splunkd.log" "$LOGS/splunkd_stderr.log" 2>/dev/null | {
 	grep -q -m 1 -E "$SHUTDOWN|^[-0-9]+ [0-9:.]+ [-+0-9]+ Interrupt signal received" && kill -USR1 $$
-}; } >/dev/null 4>&- 9>&- &
+}; } >/dev/null 4>&- &
 # going_down: whether splunkd has logged its shutdown
 going_down() {
 	[ -n "$DOWN" ] || tail -c 200000 "$LOGS/splunkd.log" 2>/dev/null |
@@ -461,7 +480,7 @@ splunkd_runs() {
 	[ "$(cut -d' ' -f4 /proc/$$/stat)" = "$PARENT" ] && { [ -z "$SPLUNKD" ] || kill -0 "$SPLUNKD" 2>/dev/null; }
 }
 # A signal ends the pause at once.
-pause() { sleep 0.5 >/dev/null 4>&- 9>&- & wait $!; }
+pause() { sleep 0.5 >/dev/null 4>&- & wait $!; }
 while [ -z "$STOP" ] && splunkd_runs; do
 	gate
 	more=

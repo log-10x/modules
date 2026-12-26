@@ -199,11 +199,13 @@ The add-on can also run on a heavy forwarder. The heavy forwarder writes the cho
 
     The heavy forwarder's masks, `nullQueue` filters and index routing for the sourcetype take effect before the events are written to the files.
 
-    Events in an index the condition does not name are forwarded uncompacted. If those rules route events to other indexes, name every index:
+    `<index>` is the index the events already have on the heavy forwarder. If its rules route events to other indexes, name every index in the condition. Events in an index it does not name are forwarded uncompacted.
+
+    Events that a forwarder sends with no `index` setting carry the index name `default`, and the indexers store them in `main`. For `main`, name both:
 
     ```ini title="transforms.conf"
     [tenx_route_file]
-    INGEST_EVAL = $pd:_destinationKey$=if((index=="<index>" OR index=="<other index>") AND isnull(tenx_sourcetype), "rfs:tenx", null())
+    INGEST_EVAL = $pd:_destinationKey$=if((index=="main" OR index=="default") AND isnull(tenx_sourcetype), "rfs:tenx", null())
     ```
 
     Name the sourcetype the heavy forwarder receives. If an add-on renames it, use the name from before the change.
@@ -227,15 +229,50 @@ The add-on can also run on a heavy forwarder. The heavy forwarder writes the cho
 
 ??? tenx-config "Step 4: Delete the files that have been read"
 
-    Splunk does not delete the files, and neither does the add-on. Schedule a job, for example in `/etc/cron.d/tenx-rfs`:
+    Splunk does not delete the files, and neither does the add-on. Schedule a job that deletes the files the add-on has read.
 
+    Create these two files. They are for Splunk in `/opt/splunk` and the stanza `[tenx_pipe://files]`:
+
+    ```bash title="/opt/tenx/rfs.sh"
+    #!/bin/sh
+    # Compares the event files with the read positions the Log10x add-on saves.
+    #   unread           lists the files the add-on has not read to the end
+    #   clean <minutes>  deletes the files the add-on has read that are older than <minutes>
+    files=/opt/tenx/rfs
+    positions=/opt/splunk/var/lib/splunk/modinputs/tenx_pipe/files/positions
+    [ -r "$positions" ] || { echo "Cannot read $positions, so no file counts as read."; exit 1; }
+    cd "$files" || exit 1
+    list() {
+      want=$1; shift
+      find "$files" -name '*.ndjson' "$@" -printf '%s %p\n' | awk -v want="$want" '
+        !files { n = $2; sub(/!$/, "", n); read[substr($0, index($0, "/"))] = n; next }
+        { n = $1; sub(/^[0-9]+ /, ""); if ((n == 0 || read[$0] == n) == want) print }' "$positions" files=1 -
+    }
+    case $1 in
+      unread) list 0 ;;
+      clean) list 1 -mmin "+$2" | while IFS= read -r f; do rm -f -- "$f"; done ;;
+      *) echo "Usage: $0 unread | clean <minutes>"; exit 2 ;;
+    esac
     ```
-    */10 * * * * root find /opt/tenx/rfs -name '*.ndjson' -mmin +<minutes> -delete
+
+    ``` title="/etc/cron.d/tenx-rfs"
+    */10 * * * * root sudo -u "$(stat -c \%U /opt/splunk/var)" sh /opt/tenx/rfs.sh clean 1440
     ```
 
-    Set `<minutes>` above the longest indexer outage and the longest stop you want to cover, and give the disk room for that time. In an outage the add-on stops reading at `buffer_limit`, and a file deleted before it is read is lost.
+    Cron runs the job only when root owns its file and no other user can write to it:
 
-    To see whether a file has been read, find its line in `$SPLUNK_HOME/var/lib/splunk/modinputs/tenx_pipe/files/positions`. The second value is the number of bytes read, and it equals the file's size when the add-on is done with it. A `!` can follow the number: the add-on has then closed the file.
+    ```bash
+    chown root: /opt/tenx/rfs.sh /etc/cron.d/tenx-rfs
+    chmod 644 /opt/tenx/rfs.sh /etc/cron.d/tenx-rfs
+    ```
+
+    Every ten minutes the job deletes the files that are older than 1440 minutes and that the add-on has read to the end. When it cannot read the saved positions, it deletes nothing.
+
+    Files the add-on has not read stay, and they fill the disk while the add-on is stopped. Give the disk room for the longest stop, and for an indexer outage, in which the add-on stops reading at `buffer_limit`.
+
+    To list the files that have not been read to the end, run `sh /opt/tenx/rfs.sh unread` as the user Splunk runs as.
+
+    For each further stanza, add a copy of the script under another name, with the stanza's name in place of `files` in the `positions=` line, and a job that runs it.
 
 <a id="file-relay"></a>
 

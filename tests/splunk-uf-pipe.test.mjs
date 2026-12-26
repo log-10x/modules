@@ -735,6 +735,8 @@ test('a block splunkd was reading as it shut down is sent again', { skip: !linux
   assert.deepEqual(q.numbers(), run(1, 200));
 });
 
+const lockFiles = (ckpt) => readdirSync(ckpt).filter((name) => name.includes('pid:['));
+
 test('a second instance ends and leaves the first one alone', { skip: !linux, timeout: 90000 }, async () => {
   const f = await forwarder();
   const p = await f.start(2000);
@@ -743,6 +745,7 @@ test('a second instance ends and leaves the first one alone', { skip: !linux, ti
   assert.equal(q.child.exitCode, 1);
   assert.match(q.err(), /another instance of this input runs/);
   assert.deepEqual(q.numbers(), []);
+  assert.deepEqual(lockFiles(f.ckpt), [readlinkSync(join(f.ckpt, '.lock'))]);
   const seen = p.numbers().length;
   await wait(1500);
   assert.ok(p.numbers().length > seen);
@@ -799,11 +802,44 @@ test('the lock of an instance that is gone is taken over', { skip: !linux }, asy
   for (const owner of [`${process.pid} 1 ${ns}`, `${process.pid} ${start} pid:[1]`, `4194305 ${start} ${ns}`]) {
     const f = await forwarder();
     symlinkSync(owner, join(f.ckpt, '.lock'));
+    writeFileSync(join(f.ckpt, owner), '');
     const p = await f.start(3000);
     await p.stop();
     f.close();
     assert.ok(p.numbers().length > 10, owner + p.err());
+    assert.deepEqual(lockFiles(f.ckpt), [readlinkSync(join(f.ckpt, '.lock'))]);
+    assert.ok(!existsSync(join(f.ckpt, owner)));
   }
+});
+
+test('the lock points at a file while the input runs and after it ended', { skip: !linux }, async () => {
+  const f = await forwarder();
+  const lock = () => statSync(join(f.ckpt, '.lock')).size;
+  let before;
+  for (const signal of ['SIGTERM', 'SIGKILL', 'SIGTERM']) {
+    const p = await f.start(3000);
+    const owner = readlinkSync(join(f.ckpt, '.lock'));
+    assert.notEqual(owner, before);
+    assert.deepEqual([lock(), lockFiles(f.ckpt)], [0, [owner]]);
+    p.child.kill(signal);
+    await p.closed;
+    assert.deepEqual([lock(), lockFiles(f.ckpt)], [0, [owner]]);
+    assert.ok(p.numbers().length > 10, p.err());
+    before = owner;
+  }
+  f.close();
+});
+
+test('a lock whose link names a path removes nothing outside the folder', { skip: !linux }, async () => {
+  const f = await forwarder();
+  const outside = join(f.ckpt, '..', 'outside');
+  writeFileSync(outside, '');
+  symlinkSync('../outside', join(f.ckpt, '.lock'));
+  const p = await f.start(3000);
+  await p.stop();
+  f.close();
+  assert.ok(p.numbers().length > 10, p.err());
+  assert.ok(existsSync(outside));
 });
 
 test('the addresses of the indexers outlast their lines in splunkd.log', { skip: !linux }, async () => {

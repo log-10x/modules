@@ -120,7 +120,8 @@ COMPLETE=
 
 # Two instances would read the same files and write to the same spool.
 # The lock is a symbolic link that names its owner, which a full disk still takes. The next start
-# removes the lock of an owner that is gone.
+# removes the lock of an owner that is gone. An empty file has the name the link points at, because
+# the splunk command prints a warning on each start about a link to nothing.
 NS=$(readlink /proc/$$/ns/pid)
 started() { cut -d' ' -f22 "/proc/$1/stat" 2>/dev/null; }
 LOCK="$$ $(started $$) $NS"
@@ -133,14 +134,14 @@ n=0
 while :; do
 	if ln -s "$LOCK" "$CKPT/.lock" 2>/dev/null; then
 		sleep 0.3
-		[ "$(readlink "$CKPT/.lock")" = "$LOCK" ] && break
+		[ "$(readlink "$CKPT/.lock")" = "$LOCK" ] && { (: > "$CKPT/$LOCK") 2>/dev/null; break; }
 	fi
 	OWNER=$(readlink "$CKPT/.lock") || [ "$n" -lt 3 ] || die "cannot write to $CKPT"
 	if [ -n "$OWNER" ] && owner_runs $OWNER; then
 		[ "$n" -lt 30 ] || die "another instance of this input runs on $CKPT"
 		sleep 1
 	elif [ -n "$OWNER" ]; then
-		[ "$(readlink "$CKPT/.lock")" = "$OWNER" ] && rm -f "$CKPT/.lock"
+		[ "$(readlink "$CKPT/.lock")" = "$OWNER" ] && rm -f "$CKPT/.lock" "$CKPT/${OWNER##*/}"
 	else
 		sleep 1
 	fi

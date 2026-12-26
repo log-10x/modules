@@ -4,7 +4,9 @@ icon: material/origin
 
 Adds a name to every event, made of the known words of the log statement that most likely wrote it, such as `Receive_ListRecommendations_for_product_ids`. Events from one statement share that name whatever IDs or timestamps they carry, unless a value that is itself a known word splits them. The [Reporter](https://doc.log10x.com/apps/reporter/) reports cost by this name, the [Receiver](https://doc.log10x.com/apps/receiver/) samples or mutes by it, and [metric outputs](https://doc.log10x.com/run/output/metric/) publish counts per name.
 
-## :material-tag-outline: Fields { #pattern-identity-pattern-vs-template }
+<a id="pattern-identity-pattern-vs-template"></a>
+
+## :material-tag-outline: Fields
 
 The module writes these fields on each event:
 

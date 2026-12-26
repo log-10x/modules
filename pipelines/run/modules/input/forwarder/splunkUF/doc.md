@@ -197,6 +197,15 @@ The add-on can also run on a heavy forwarder. The heavy forwarder writes the cho
 
     Keep `isnull(tenx_sourcetype)`. Compact events carry that field, and the condition stops them from going to the files again.
 
+    The heavy forwarder's masks, `nullQueue` filters and index routing for the sourcetype take effect before the events are written to the files.
+
+    Events in an index the condition does not name are forwarded uncompacted. If those rules route events to other indexes, name every index:
+
+    ```ini title="transforms.conf"
+    [tenx_route_file]
+    INGEST_EVAL = $pd:_destinationKey$=if((index=="<index>" OR index=="<other index>") AND isnull(tenx_sourcetype), "rfs:tenx", null())
+    ```
+
     Name the sourcetype the heavy forwarder receives. If an add-on renames it, use the name from before the change.
 
 ??? tenx-run "Step 3: Add the stanza and restart"

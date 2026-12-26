@@ -45,7 +45,7 @@ Compact works on Splunk for events up to 256 KB, and on self-hosted Elasticsearc
     # TENX_LICENSE_FILE takes a file path instead.
     export TENX_LICENSE_KEY="$(cat license.jwt)"
 
-    # Fluent Bit needs this to start, also in the Splunk UF and Datadog Agent tabs.
+    # Fluent Bit needs this to start, also in the Datadog Agent tab.
     export CLUSTER_NAME=my-cluster
     ```
 
@@ -211,26 +211,9 @@ Compact works on Splunk for events up to 256 KB, and on self-hosted Elasticsearc
 
     === ":simple-splunk: Splunk UF"
 
-        Follow the Fluent-bit tab with this output, and monitor the file it writes:
+        On Linux x86_64 hosts, the `TA-tenx-pipe` add-on runs the Receiver and hands compact events to the forwarder. Follow the [Splunk UF](https://doc.log10x.com/run/input/forwarder/splunkUF/#setup) page in place of these steps.
 
-        ```toml title="tenx-sidecar.conf"
-        # Fluent Bit reads the application's logs in place of the forwarder.
-        # Create /var/log/processed first. The file is named after the tag.
-        [OUTPUT]
-            Name         file
-            Match        tenx.app.logs
-            Path         /var/log/processed
-            Format       template
-            Template     {log}
-        ```
-
-        ```ini title="inputs.conf"
-        # Replaces the monitor of /var/log/app.log.
-        # For compact events: https://doc.log10x.com/run/input/forwarder/splunkUF/
-        [monitor:///var/log/processed/tenx.app.logs]
-        index = main
-        sourcetype = app_logs
-        ```
+        For Windows events, see [Windows hosts](https://doc.log10x.com/run/input/forwarder/splunkUF/#file-relay).
 
     === ":simple-datadog: Datadog Agent"
 
@@ -323,7 +306,7 @@ Compact works on Splunk for events up to 256 KB, and on self-hosted Elasticsearc
     === ":simple-fluentbit: Fluent-bit"
 
         ```toml title="tenx-sidecar.conf"
-        # Add beside the `forward` output, also on Splunk UF and Datadog Agent hosts.
+        # Add beside the `forward` output, also on Datadog Agent hosts.
         [FILTER]
             Name            rewrite_tag
             Match           app.*
@@ -447,11 +430,7 @@ Compact works on Splunk for events up to 256 KB, and on self-hosted Elasticsearc
 
     === ":simple-splunk: Splunk UF"
 
-        ```bash
-        tenx run @run/input/forwarder/fluentbit @apps/receiver groupJoinLines false
-        fluent-bit -c /etc/fluent-bit/tenx-sidecar.conf
-        splunk restart
-        ```
+        The forwarder starts the `TA-tenx-pipe` add-on, as the [Splunk UF](https://doc.log10x.com/run/input/forwarder/splunkUF/#setup) page shows.
 
     === ":simple-datadog: Datadog Agent"
 

@@ -150,7 +150,9 @@ graph LR
     grep tenx_pipe "$SPLUNK_HOME/var/log/splunk/splunkd.log"
     ```
 
-## Heavy forwarder { #receiver-beside-a-heavy-forwarder }
+<a id="receiver-beside-a-heavy-forwarder"></a>
+
+## Heavy forwarder
 
 The add-on can also run on a heavy forwarder. The heavy forwarder writes the chosen events to an ingest actions file destination, and the add-on reads those files. Each event keeps its time, host, source and index.
 
@@ -226,7 +228,9 @@ The add-on can also run on a heavy forwarder. The heavy forwarder writes the cho
 
     To see whether a file has been read, find its line in `$SPLUNK_HOME/var/lib/splunk/modinputs/tenx_pipe/files/positions`. The second value is the number of bytes read, and it equals the file's size when the add-on is done with it. A `!` can follow the number: the add-on has then closed the file.
 
-## Windows hosts { #file-relay }
+<a id="file-relay"></a>
+
+## Windows hosts
 
 The add-on runs on Linux only. For Windows events, run it on a Linux [heavy forwarder](#receiver-beside-a-heavy-forwarder) that receives them.
 

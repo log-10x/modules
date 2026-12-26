@@ -1,0 +1,89 @@
+# 🔟❎ 'run' Splunk Universal Forwarder input + output streams
+#
+# Follows the log files of one source stanza of the add-on TA-tenx-pipe and
+# writes each processed event to the add-on's spool, from which the forwarder
+# takes it.
+
+tenx: run
+
+runtimeAttributes:
+  - fwd_input:splunkUF
+
+# ============================== Extractor ====================================
+
+extractor:
+  - name: splunkUF
+    type: json
+    actions:
+      # The line, or the joined lines of a multi-line event, is the event's text
+      - captureFirst:log
+      # `sourcePattern` below reads the tag; remove it from the record
+      - drop:tag
+
+# ============================== Input ========================================
+
+input:
+
+  - type: stream
+    name: splunkUF
+
+    # Follows files through rotation and keeps their positions
+    path: com.log10x.eng.pipeline.forwarder.splunk.StanzaInputStream
+
+    extractors:
+      - splunkUF
+
+    # The stanza's name is the event's source
+    sourcePattern: \"tag\":\"(.*?)\"
+
+    args:
+      - settings
+      - $=yield TenXEnv.get("splunkUFSettings", "")
+
+    # The bytes this input reads in each forwarderInputBytesInterval before it
+    # stops reading (forwarderInputBytesLimit, 2 MB a second by default; 0 sets
+    # none).
+    backpressure:
+      intervalBytesLimit: $=yield parseBytes(TenXEnv.get("forwarderInputBytesLimit", "2MB"))
+      intervalBytesDuration: $=yield parseDuration(TenXEnv.get("forwarderInputBytesInterval", "1s"))
+
+# ============================== Output =======================================
+
+output:
+
+  # The template output comes first, so a template reaches the spool before the
+  # events that use it. Each output is a group of its own, because the two write
+  # their records in different forms.
+  - type: stream
+    name: splunkUFTemplates
+    group: [splunkUFTemplates]
+    path: com.log10x.eng.pipeline.forwarder.splunk.SpoolOutputStream
+    enabled: $=yield !TenXEnv.get("receiverReadOnly", false) && TenXEnv.get("outputWriteTemplates", false)
+    filter: isNewTemplate()
+    encodeType: json
+    fields:
+      - templateHash
+      - template
+    args:
+      - settings
+      - $=yield TenXEnv.get("splunkUFSettings", "")
+      - records
+      - templates
+
+  - type: stream
+    name: splunkUFEvents
+    group: [splunkUFEvents]
+    path: com.log10x.eng.pipeline.forwarder.splunk.SpoolOutputStream
+    enabled: $=yield !TenXEnv.get("receiverReadOnly", false)
+    filter: $?outputDropFilter=isObject && !isRoute("drop")
+    encodeType: delimited
+    encodeDelimiter: ","
+    encodeGroupDelimiter: ","
+    fields:
+      # The whole record in receive mode, and its encoded form in compact mode
+      - $?outputEncodeField=fullText
+    args:
+      - settings
+      - $=yield TenXEnv.get("splunkUFSettings", "")
+      - records
+      - events

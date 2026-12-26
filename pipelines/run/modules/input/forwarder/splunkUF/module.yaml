@@ -9,3 +9,23 @@ module:
 
   # 'doc' specifies the markdown doc content, only required when generating docs.
   doc: +include $=TenXEnv.get("docGenerate") ? "run/modules/input/forwarder/splunkUF/doc.md":""
+
+  # 'configFolder' specifies a folder containing default configuration files for the settings defined by this unit/module
+  configFolder: run/input/forwarder/splunkUF
+
+  allowMultiple: false
+
+  options:
+
+    - names:
+        - splunkUFSettings
+      description: file that holds the settings of one source stanza of the add-on
+      type: string
+      required: false
+      category: input
+      defValue:
+      doc: |
+        The add-on writes this file and passes its path when it starts the
+        engine. It holds one `name=value` a line: the log files to read, the
+        stanza, host and index of their events, the spool folder and its
+        limit, and the file that keeps the read positions.

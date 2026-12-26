@@ -56,7 +56,10 @@ graph LR
     ```bash
     curl -LO https://github.com/log-10x/pipeline-releases/releases/download/<version>/TA-tenx-pipe-<version>-linux-x86_64.tar.gz
     tar -xzf TA-tenx-pipe-<version>-linux-x86_64.tar.gz -C "$SPLUNK_HOME/etc/apps"
+    mkdir -p "$SPLUNK_HOME/etc/apps/TA-tenx-pipe/local"
     ```
+
+    `<version>` is an engine release from the [releases](https://github.com/log-10x/pipeline-releases/releases) page. On a deployment server, use `$SPLUNK_HOME/etc/deployment-apps` in place of `$SPLUNK_HOME/etc/apps`.
 
     The extracted folder `TA-tenx-pipe` must hold the folder `engine`. The add-on's source folder on GitHub does not have it, and the input does not start without it.
 
@@ -124,7 +127,12 @@ graph LR
     "$SPLUNK_HOME/bin/splunk" restart
     ```
 
-    If a deployment server installs the add-on, set `restartSplunkd = true` for it in `serverclass.conf`, because the add-on starts only after a restart.
+    If a deployment server installs the add-on, set `restartSplunkd = true` for it, because the add-on starts only after a restart:
+
+    ```ini title="serverclass.conf"
+    [serverClass:<server class>:app:TA-tenx-pipe]
+    restartSplunkd = true
+    ```
 
 ??? tenx-validate "Step 5: Check the result"
 

@@ -56,6 +56,7 @@ graph LR
     ```bash
     curl -LO https://github.com/log-10x/pipeline-releases/releases/download/<version>/TA-tenx-pipe-<version>-linux-x86_64.tar.gz
     tar -xzf TA-tenx-pipe-<version>-linux-x86_64.tar.gz -C "$SPLUNK_HOME/etc/apps"
+    mkdir -p "$SPLUNK_HOME/etc/apps/TA-tenx-pipe/local"
     ```
 
     The extracted folder `TA-tenx-pipe` must hold the folder `engine`. The add-on's source folder on GitHub does not have it, and the input does not start without it.

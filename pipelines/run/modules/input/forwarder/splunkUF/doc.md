@@ -161,97 +161,61 @@ The add-on can also run on a heavy forwarder. The heavy forwarder writes the cho
 
 !!! warning "Keep free space on the disk of the file destination"
 
-    When that disk is full, Splunk loses events and may not report it. Set an alert that fires well before the disk is full.
+    A guard turns the route off when the disk of its file destination runs low, and new events then arrive raw.
+
+    Where the guard does not run, or that disk fills faster than the guard works, Splunk loses events and may not report it.
+
+These steps are for Splunk in `/opt/splunk` and the stanza `[tenx_pipe://files]`. Run the commands as root.
 
 ??? tenx-step-deploy "Step 1: Prepare the heavy forwarder"
 
     Create the indexes as in step 1 of the [setup](#setup). Then install the Log10x App and `TA-tenx-pipe` on the heavy forwarder.
 
-    Put `/opt/tenx/rfs` on a disk of its own where possible. When that disk is full, Splunk loses only events that are routed to it.
+    Put `/opt/tenx/rfs` on a disk of its own where possible. A full disk then touches only the routed sourcetypes.
 
-    Size the disk for twice the raw volume of the routed sourcetypes over the longest stop of the add-on or the indexers plus 130 minutes.
+    Size the disk for twice the raw volume of the routed sourcetypes over the longest stop of the add-on or the indexers plus 130 minutes, and add the guard's 2 GB:
 
-    Create the folder of the file destination, and give it to the user Splunk runs as, here `splunk`:
+    - **The 130 minutes:** a file takes events for up to 60, stays 60 more, and the clean-up runs every 10.
+    - **Example:** 10 GB raw a day and a stop of 6 hours need about 9 GB.
+
+    Create the folder of the file destination, and give it to the user Splunk runs as:
 
     ```bash
     mkdir -p /opt/tenx/rfs
-    chown splunk: /opt/tenx/rfs
+    chown "$(stat -c %U:%G /opt/splunk/var)" /opt/tenx/rfs
     ```
 
-??? tenx-step-config "Step 2: Route the events to files"
+??? tenx-config "Step 2: Set up the guard and the clean-up"
 
-    The route goes on the first heavy forwarder the events pass through. It does not apply to events that another heavy forwarder has already parsed.
+    The guard turns the route off when the disk runs low, with no restart. New events then go to the indexers raw.
 
-    Put these files in the `local` folder of an app on the heavy forwarder. This example takes the sourcetype `XmlWinEventLog` in the index `<index>`:
+    The clean-up deletes files older than 60 minutes once the add-on has read them. Neither Splunk nor the add-on deletes the files.
 
-    ```ini title="outputs.conf"
-    [rfs:tenx]
-    path = file:///opt/tenx/rfs
-    format = ndjson
-    compression = none
-    partitionBy = day, sourcetype
-    batchTimeout = 5
-    fs.timeBeforeClosingFileSecs = 30
-    ```
-
-    ```ini title="props.conf"
-    [XmlWinEventLog]
-    TRANSFORMS-zzz_tenx = tenx_route_file
-    ```
-
-    ```ini title="transforms.conf"
-    # $pd:_destinationKey$ is the key in which Splunk's ingest actions name the destination of an event.
-    [tenx_route_file]
-    INGEST_EVAL = $pd:_destinationKey$=if(index=="<index>" AND isnull(tenx_sourcetype), "rfs:tenx", null())
-    ```
-
-    Keep `isnull(tenx_sourcetype)`. Compact events carry that field, and the condition stops them from going to the files again.
-
-    The heavy forwarder's masks, `nullQueue` filters and index routing for the sourcetype take effect before the events are written to the files.
-
-    `<index>` is the index the events already have on the heavy forwarder. If its rules route events to other indexes, name every index in the condition. Events in an index it does not name go to the indexers raw.
-
-    Events that a forwarder sends with no `index` setting carry the index name `default`, and the indexers store them in `main`. For `main`, name both:
-
-    ```ini title="transforms.conf"
-    [tenx_route_file]
-    INGEST_EVAL = $pd:_destinationKey$=if((index=="main" OR index=="default") AND isnull(tenx_sourcetype), "rfs:tenx", null())
-    ```
-
-    Name the sourcetype the heavy forwarder receives. If an add-on renames it, use the name from before the change.
-
-??? tenx-run "Step 3: Add the stanza and restart"
-
-    Create `$SPLUNK_HOME/etc/apps/TA-tenx-pipe/local/inputs.conf`, then restart the heavy forwarder:
-
-    ```ini title="inputs.conf"
-    [tenx_pipe://templates]
-    disabled = 0
-
-    [tenx_pipe://files]
-    format = rfs
-    index = <index>
-    ```
-
-    The stanza reads every sourcetype under `/opt/tenx/rfs`. It takes no `_meta` line, because each event brings its own sourcetype.
-
-    To give one sourcetype a field profile, add a stanza with its own `path` and `fields`. Its files must not match the `path` of another stanza.
-
-??? tenx-config "Step 4: Delete the files that have been read"
-
-    Splunk does not delete the files, and neither does the add-on. Schedule a job that deletes the files the add-on has read.
-
-    Create these two files. They are for Splunk in `/opt/splunk` and the stanza `[tenx_pipe://files]`:
+    Create these two files:
 
     ```bash title="/opt/tenx/rfs.sh"
     #!/bin/sh
-    # Compares the event files with the read positions the Log10x add-on saves. A line a full disk cut at the end of a file does not count.
+    # Looks after the event files of the route to the Log10x add-on. Run it as the user Splunk runs as.
+    #   guard            for a minute, turns the route off when the disk has less than floor MB free
+    #   on, off          turns the route on or off, with no restart
+    #   state            prints whether the route is on, and fails when it is off or the guard has stopped
     #   unread           lists the files the add-on has not read to the end
     #   clean <minutes>  deletes the files the add-on has read that are older than <minutes>
+    floor=2048
     files=/opt/tenx/rfs
+    switch=/opt/splunk/etc/apps/tenx_route/lookups/tenx_route.csv
+    stamp=/opt/splunk/etc/apps/tenx_route/lookups/tenx_route.stamp
+    log=/opt/splunk/var/log/splunk/tenx_route.log
     positions=/opt/splunk/var/lib/splunk/modinputs/tenx_pipe/files/positions
-    [ -r "$positions" ] || { echo "Cannot read $positions, so no file counts as read."; exit 1; }
-    cd "$files" || exit 1
+    cd / || exit 1
+    free() { df -Pm "$files" 2>/dev/null | awk 'END { print $4 + 0 }'; }
+    low() { [ "$(free)" -lt "$floor" ]; }
+    is_on() { grep -qx 'tenx,on' "$switch" 2>/dev/null; }
+    turn() {
+      mkdir -p "${switch%/*}" && printf 'route,state\ntenx,%s\n' "$1" > "$switch.new" && mv -f "$switch.new" "$switch" || exit 1
+      echo "$(date '+%Y-%m-%d %H:%M:%S %z') level=$2 route=$1 free_mb=$(free) floor_mb=$floor message=\"$3\"" >> "$log"
+    }
+    # A last line that a full disk cut short counts as read.
     list() {
       want=$1; shift
       find "$files" -name '*.ndjson' "$@" -printf '%s %p\n' | awk '
@@ -264,43 +228,152 @@ The add-on can also run on a heavy forwarder. The heavy forwarder writes the cho
         [ $done -ne "$want" ] || printf '%s\n' "$f"
       done
     }
+    case $1 in unread | clean) [ -r "$positions" ] || { echo "Cannot read $positions, so no file counts as read."; exit 1; } ;; esac
     case $1 in
+      guard) for i in 1 2 3 4 5 6; do
+          if is_on && low; then turn off ERROR "The disk of the event files is low, so new events go to the indexers raw."; fi
+          touch "$stamp"
+          [ $i = 6 ] || sleep 10
+        done ;;
+      on) if low; then echo "Not turned on: $(free) MB free, and the floor is $floor MB."; exit 1; fi
+        turn on INFO "New events go to the Log10x add-on."; touch "$stamp"; sh "$0" state ;;
+      off) turn off WARN "Turned off by hand, so new events go to the indexers raw."; sh "$0" state || true ;;
+      state) is_on && now=on || now=off
+        if [ -z "$(find "$stamp" -mmin -3 2>/dev/null)" ]; then
+          echo "The guard has not run for 3 minutes. Check the cron job in /etc/cron.d/tenx-rfs. The route is $now."; exit 1
+        fi
+        echo "The route is $now. $(free) MB free, and the guard turns it off below $floor MB."; [ $now = on ] ;;
       unread) list 0 ;;
       clean) list 1 -mmin "+$2" | while IFS= read -r f; do rm -f -- "$f"; done ;;
-      *) echo "Usage: $0 unread | clean <minutes>"; exit 2 ;;
+      *) echo "Usage: $0 guard | on | off | state | unread | clean <minutes>"; exit 2 ;;
     esac
     ```
 
     ``` title="/etc/cron.d/tenx-rfs"
+    * * * * * root sudo -u "$(stat -c \%U /opt/splunk/var)" sh /opt/tenx/rfs.sh guard
     */10 * * * * root sudo -u "$(stat -c \%U /opt/splunk/var)" sh /opt/tenx/rfs.sh clean 60
     ```
 
-    Cron runs the job only when root owns its file and no other user can write to it:
+    Turn the route's switch on, then give both files to root. Cron runs a file only when root owns it and no other user can write to it:
 
     ```bash
-    chown root: /opt/tenx/rfs.sh /etc/cron.d/tenx-rfs
-    chmod 644 /opt/tenx/rfs.sh /etc/cron.d/tenx-rfs
+    sudo -u "$(stat -c %U /opt/splunk/var)" sh /opt/tenx/rfs.sh on
+    chown root: /opt/tenx/rfs.sh /etc/cron.d/tenx-rfs && chmod 644 /opt/tenx/rfs.sh /etc/cron.d/tenx-rfs
     ```
 
-    Every ten minutes the job deletes files older than 60 minutes once the add-on has read them. When it cannot read the saved positions, it deletes nothing.
+    The guard acts below 2048 MB free: twice what arrives in 30 seconds at 34 MB a second of event files. For a faster source, raise `floor` in `/opt/tenx/rfs.sh`.
 
-    Files the add-on has not read stay, and they fill the disk while the add-on is stopped. In an indexer outage the add-on stops reading at `buffer_limit`.
+    Files the add-on has not read stay on the disk. In an indexer outage the add-on stops reading at `buffer_limit`.
 
-    To list the files that have not been read to the end, run `sh /opt/tenx/rfs.sh unread` as the user Splunk runs as.
+    For each further stanza, add a copy of the script under another name, with the stanza's name in place of `files` in the `positions=` line, and a `clean` line in the cron file that runs it.
 
-    For each further stanza, add a copy of the script under another name, with the stanza's name in place of `files` in the `positions=` line, and a job that runs it.
+??? tenx-step-config "Step 3: Route the events to files"
 
-??? tenx-monitoring "Step 5: Monitor the disk and the add-on"
+    The route goes on the first heavy forwarder the events pass through. It does not apply to events that another heavy forwarder has already parsed.
 
-    Run both lines every few minutes from the host's monitoring, and alert when one fails. Set `20480`, in MB, to twice the raw volume that arrives in the time needed to react:
+    The route has been run on Splunk 10.4.3. It is for a sourcetype with no ingest actions ruleset or destination of its own.
+
+    Create the folders of the two apps:
 
     ```bash
-    df -Pm /opt/tenx/rfs | awk 'END { print $4 " MB free"; exit $4 < 20480 }'
+    mkdir -p /opt/splunk/etc/apps/TA-tenx-pipe/local /opt/splunk/etc/apps/tenx_route/local
+    ```
+
+    Create these files. This example takes the sourcetype `XmlWinEventLog` in the index `<index>`:
+
+    ```ini title="/opt/splunk/etc/apps/tenx_route/local/outputs.conf"
+    [rfs:tenx]
+    path = file:///opt/tenx/rfs
+    format = ndjson
+    compression = none
+    partitionBy = day, sourcetype
+    batchTimeout = 5
+    fs.timeBeforeClosingFileSecs = 30
+    ```
+
+    ```ini title="/opt/splunk/etc/apps/tenx_route/local/props.conf"
+    [XmlWinEventLog]
+    TRANSFORMS-zzz_tenx = tenx_route_file
+
+    [XmlWinEventLog:Security]
+    TRANSFORMS-zzz_tenx = tenx_route_file
+    ```
+
+    ```ini title="/opt/splunk/etc/apps/tenx_route/local/transforms.conf"
+    # The index in the condition is the one the events of XmlWinEventLog already have. The compact events stay in it.
+    # $pd:_destinationKey$ is the key in which Splunk's ingest actions name the destination of an event.
+    [tenx_route_file]
+    INGEST_EVAL = $pd:_destinationKey$=if(index=="<index>" AND isnull(tenx_sourcetype) AND json_extract(lookup("tenx_route", json_object("route", "tenx"), json_array("state")), "state")=="on", "rfs:tenx", null())
+
+    # The switch of the guard. When Splunk cannot read it, the events go to the indexers raw.
+    [tenx_route]
+    filename = tenx_route.csv
+    ```
+
+    ```ini title="/opt/splunk/etc/apps/tenx_route/local/limits.conf"
+    # How often, in seconds, Splunk reads the lookups of index-time rules again. The switch of the route is one.
+    [lookup]
+    ingest_lookup_refresh_period_secs = 10
+    ```
+
+    Keep `isnull(tenx_sourcetype)`. Compact events carry that field, and the condition stops them from going to the files again.
+
+    The heavy forwarder's masks, `nullQueue` filters and index routing for the sourcetype take effect before the events are written to the files.
+
+    `<index>` is the index the events already have on the heavy forwarder. Events in an index the condition does not name go to the indexers raw. These cases need two names in the index part of the condition:
+
+    - **Rules that route events to another index:** write `(index=="<index>" OR index=="<other index>")`, and add that index to the app's `tenx-events` macro.
+    - **Events in `main`:** write `(index=="main" OR index=="default")`. Events that a forwarder sends with no `index` setting carry the name `default`, and the indexers store them in `main`.
+
+    Name the sourcetype the heavy forwarder receives. If an add-on renames it, use the name from before the change.
+
+??? tenx-run "Step 4: Add the stanza and restart"
+
+    Create the add-on's `inputs.conf`:
+
+    ```ini title="/opt/splunk/etc/apps/TA-tenx-pipe/local/inputs.conf"
+    [tenx_pipe://templates]
+    disabled = 0
+
+    # Each compact event keeps the index of its original event. The index below is for a file record that names none.
+    [tenx_pipe://files]
+    format = rfs
+    index = <index>
+    ```
+
+    Give the files to the user Splunk runs as, and restart the heavy forwarder:
+
+    ```bash
+    chown -R "$(stat -c %U:%G /opt/splunk/var)" /opt/splunk/etc/apps/tenx_route /opt/splunk/etc/apps/TA-tenx-pipe
+    sudo -H -u "$(stat -c %U /opt/splunk/var)" /opt/splunk/bin/splunk restart
+    ```
+
+    Every source that passes through this heavy forwarder pauses during the restart.
+
+    Where systemd runs Splunk, run `systemctl restart Splunkd` instead, or the unit that `SPLUNK_SERVER_NAME` in `/opt/splunk/etc/splunk-launch.conf` names.
+
+    The stanza reads every sourcetype under `/opt/tenx/rfs`. It takes no `_meta` line, because each event brings its own sourcetype.
+
+    To give one sourcetype a field profile, add a stanza with its own `path` and `fields`. Its files must not match the `path` of another stanza.
+
+??? tenx-monitoring "Step 5: Monitor the guard and the add-on"
+
+    Run both lines every few minutes from the host's monitoring, and alert when one fails. The first line also fails when the guard has stopped running:
+
+    ```bash
+    sudo -u "$(stat -c %U /opt/splunk/var)" sh /opt/tenx/rfs.sh state
     pgrep -f '^/opt/splunk/etc/apps/[T]A-tenx-pipe/engine/tenx ' > /dev/null && echo "The add-on runs." || { echo "The add-on does not run."; false; }
     ```
 
-    - **The add-on does not run:** read the lines with `tenx_pipe` in `$SPLUNK_HOME/var/log/splunk/splunkd.log`, then restart the heavy forwarder, which starts the add-on.
-    - **The disk fills up:** take the route off. Remove the `props.conf` stanza of step 2 and restart the heavy forwarder. New events then go to the indexers raw, and the add-on reads the files that are there.
+    The guard also writes a line to `_internal` when it turns the route off:
+
+    ```spl
+    index=_internal source=*tenx_route.log route=off
+    ```
+
+    Splunk starts the add-on again within seconds when it ends. When it stays down, the lines with `tenx_pipe` in `/opt/splunk/var/log/splunk/splunkd.log` give the reason.
+
+    To turn the route on again once the disk has room, or off by hand, run the first line with `on` or `off` in place of `state`. With `unread`, it lists the files the add-on has not read to the end.
 
 ??? tenx-validate "Step 6: Check the result"
 
@@ -310,7 +383,64 @@ The add-on can also run on a heavy forwarder. The heavy forwarder writes the cho
     | tstats count as total count(tenx_sourcetype) as compact where index=* (sourcetype="XmlWinEventLog" OR tenx_sourcetype="XmlWinEventLog") _index_earliest=-10m earliest=0 by index | eval raw=total-compact | table index compact raw
     ```
 
-    Each index with these events has a row, with `compact` above 0 and `raw` 0. Raw events are in an index the condition does not name, or do not pass through this heavy forwarder.
+    Each index with these events has a row, with `compact` above 0 and `raw` 0. Raw events are in an index the condition does not name, do not pass through this heavy forwarder, or arrived while the route was off.
+
+??? tenx-delete "Step 7: Remove the route to the Log10x add-on"
+
+    Remove the route, and restart the heavy forwarder as in step 4. New events then go to the indexers raw, and the add-on reads the files that are there:
+
+    ```bash
+    rm /opt/splunk/etc/apps/tenx_route/local/props.conf
+    sudo -H -u "$(stat -c %U /opt/splunk/var)" /opt/splunk/bin/splunk restart
+    ```
+
+    Wait until the add-on has sent the last events. Go on only after this prints `The add-on has read every file and sent every event.`:
+
+    ```bash
+    (
+      cd /opt/splunk/var/lib/splunk/modinputs/tenx_pipe/files || exit 1
+      unread() { sh /opt/tenx/rfs.sh unread || echo "The unread files cannot be listed."; }
+      unsent() { tail -n 1 spool/sent | { read -r _ piece bytes _; f=spool/events; [ -e "$f.$piece" ] && f=$f.$piece
+        [ "$(stat -c %s "$f" 2>/dev/null || echo 0)" = "$bytes" ] && { [ "$f" = spool/events ] || [ ! -s spool/events ]; } || echo "events in $PWD/spool"; }; }
+      n=0
+      until [ -z "$(find /opt/tenx/rfs -type f -mmin -2; unread; unsent)" ]; do
+        n=$((n+1))
+        if [ $n -gt 60 ]; then echo "Still waiting after 30 minutes. Not read or not sent:"; unread; unsent; exit 1; fi
+        sleep 30
+      done
+      echo "The add-on has read every file and sent every event."
+    )
+    ```
+
+    If it lists files or events instead, read the lines with `tenx_pipe` in `/opt/splunk/var/log/splunk/splunkd.log`, then run it again.
+
+    Remove the guard, the clean-up job and the apps `tenx_route` and `TA-tenx-pipe`, and restart:
+
+    ```bash
+    rm -f /etc/cron.d/tenx-rfs
+    rm -rf /opt/splunk/etc/apps/tenx_route /opt/splunk/etc/apps/TA-tenx-pipe
+    sudo -H -u "$(stat -c %U /opt/splunk/var)" /opt/splunk/bin/splunk restart
+    ```
+
+    Delete the files of the install:
+
+    ```bash
+    # Where /opt/tenx/rfs is a disk of its own, the first line empties it, and the mount point stays.
+    rm -rf /opt/tenx/rfs /opt/tenx/rfs.sh /opt/splunk/var/lib/splunk/modinputs/tenx_pipe /opt/splunk/var/log/splunk/tenx_route.log
+    rmdir /opt/tenx
+    # The engine of the add-on works in this folder. Delete it once no engine runs:
+    pgrep -f '[T]A-tenx-pipe/engine/tenx ' > /dev/null && echo "Kept /tmp/tenx: an engine of the add-on still runs." || rm -rf /tmp/tenx
+    # This prints "nothing left", or the files that remain:
+    find /opt/tenx /tmp/tenx /opt/splunk/var/lib/splunk/modinputs/tenx_pipe 2>/dev/null | grep . || echo "nothing left"
+    ```
+
+    Optional, only where nobody searches on this instance and no other host sends compact events through it: remove the app's `_indexers` package. Splunk stops using it at its next restart.
+
+    ```bash
+    [ -f /opt/splunk/etc/apps/tenx-for-splunk/default/macros.conf ] && echo "Kept: this is the whole Log10x App, which searches need." || rm -rf /opt/splunk/etc/apps/tenx-for-splunk
+    ```
+
+    Keep the Log10x App on the search heads and the `tenx_dml` index as long as the compact events already indexed are searched.
 
 <a id="file-relay"></a>
 

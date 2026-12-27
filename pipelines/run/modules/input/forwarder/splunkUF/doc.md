@@ -55,11 +55,14 @@ graph LR
 
     ```bash
     curl -LO https://github.com/log-10x/pipeline-releases/releases/download/<version>/TA-tenx-pipe-<version>-linux-x86_64.tar.gz
-    tar -xzf TA-tenx-pipe-<version>-linux-x86_64.tar.gz -C "$SPLUNK_HOME/etc/apps"
+    echo "<sha256>  TA-tenx-pipe-<version>-linux-x86_64.tar.gz" | sha256sum -c \
+      && tar -xzf TA-tenx-pipe-<version>-linux-x86_64.tar.gz -C "$SPLUNK_HOME/etc/apps"
     mkdir -p "$SPLUNK_HOME/etc/apps/TA-tenx-pipe/local"
     ```
 
-    `<version>` is an engine release from the [releases](https://github.com/log-10x/pipeline-releases/releases) page. On a deployment server, use `$SPLUNK_HOME/etc/deployment-apps` in place of `$SPLUNK_HOME/etc/apps`.
+    `<version>` is an engine release from the [releases](https://github.com/log-10x/pipeline-releases/releases) page, and `<sha256>` is the checksum that page shows beside the archive.
+
+    On a deployment server, use `$SPLUNK_HOME/etc/deployment-apps` in place of `$SPLUNK_HOME/etc/apps`.
 
     The extracted folder `TA-tenx-pipe` must hold the folder `engine`. The add-on's source folder on GitHub does not have it, and the input does not start without it.
 
@@ -158,11 +161,15 @@ The add-on can also run on a heavy forwarder. The heavy forwarder writes the cho
 
 !!! warning "Keep free space on the disk of the file destination"
 
-    When that disk is full, Splunk does not write the events and does not report it. Set an alert that fires well before the disk is full.
+    When that disk is full, Splunk loses events and may not report it. Set an alert that fires well before the disk is full.
 
 ??? tenx-step-deploy "Step 1: Prepare the heavy forwarder"
 
     Create the indexes as in step 1 of the [setup](#setup). Then install the Log10x App and `TA-tenx-pipe` on the heavy forwarder.
+
+    Put `/opt/tenx/rfs` on a disk of its own where possible. When that disk is full, Splunk loses only events that are routed to it.
+
+    Size the disk for twice the raw volume of the routed sourcetypes over the longest stop of the add-on or the indexers plus 130 minutes.
 
     Create the folder of the file destination, and give it to the user Splunk runs as, here `splunk`:
 
@@ -172,6 +179,8 @@ The add-on can also run on a heavy forwarder. The heavy forwarder writes the cho
     ```
 
 ??? tenx-step-config "Step 2: Route the events to files"
+
+    The route goes on the first heavy forwarder the events pass through. It does not apply to events that another heavy forwarder has already parsed.
 
     Put these files in the `local` folder of an app on the heavy forwarder. This example takes the sourcetype `XmlWinEventLog` in the index `<index>`:
 
@@ -191,6 +200,7 @@ The add-on can also run on a heavy forwarder. The heavy forwarder writes the cho
     ```
 
     ```ini title="transforms.conf"
+    # $pd:_destinationKey$ is the key in which Splunk's ingest actions name the destination of an event.
     [tenx_route_file]
     INGEST_EVAL = $pd:_destinationKey$=if(index=="<index>" AND isnull(tenx_sourcetype), "rfs:tenx", null())
     ```
@@ -199,7 +209,7 @@ The add-on can also run on a heavy forwarder. The heavy forwarder writes the cho
 
     The heavy forwarder's masks, `nullQueue` filters and index routing for the sourcetype take effect before the events are written to the files.
 
-    `<index>` is the index the events already have on the heavy forwarder. If its rules route events to other indexes, name every index in the condition. Events in an index it does not name are forwarded uncompacted.
+    `<index>` is the index the events already have on the heavy forwarder. If its rules route events to other indexes, name every index in the condition. Events in an index it does not name go to the indexers raw.
 
     Events that a forwarder sends with no `index` setting carry the index name `default`, and the indexers store them in `main`. For `main`, name both:
 
@@ -235,7 +245,7 @@ The add-on can also run on a heavy forwarder. The heavy forwarder writes the cho
 
     ```bash title="/opt/tenx/rfs.sh"
     #!/bin/sh
-    # Compares the event files with the read positions the Log10x add-on saves.
+    # Compares the event files with the read positions the Log10x add-on saves. A line a full disk cut at the end of a file does not count.
     #   unread           lists the files the add-on has not read to the end
     #   clean <minutes>  deletes the files the add-on has read that are older than <minutes>
     files=/opt/tenx/rfs
@@ -244,9 +254,15 @@ The add-on can also run on a heavy forwarder. The heavy forwarder writes the cho
     cd "$files" || exit 1
     list() {
       want=$1; shift
-      find "$files" -name '*.ndjson' "$@" -printf '%s %p\n' | awk -v want="$want" '
+      find "$files" -name '*.ndjson' "$@" -printf '%s %p\n' | awk '
         !files { n = $2; sub(/!$/, "", n); read[substr($0, index($0, "/"))] = n; next }
-        { n = $1; sub(/^[0-9]+ /, ""); if ((n == 0 || read[$0] == n) == want) print }' "$positions" files=1 -
+        { n = $1; sub(/^[0-9]+ /, ""); print n - read[$0], $0 }' "$positions" files=1 - |
+      while read -r rest f; do
+        done=0
+        if [ "$rest" -eq 0 ]; then done=1
+        elif [ "$rest" -gt 0 ] && [ "$rest" -lt 1048576 ] && [ "$(tail -c "$rest" "$f" | wc -l)" -eq 0 ]; then done=1; fi
+        [ $done -ne "$want" ] || printf '%s\n' "$f"
+      done
     }
     case $1 in
       unread) list 0 ;;
@@ -256,7 +272,7 @@ The add-on can also run on a heavy forwarder. The heavy forwarder writes the cho
     ```
 
     ``` title="/etc/cron.d/tenx-rfs"
-    */10 * * * * root sudo -u "$(stat -c \%U /opt/splunk/var)" sh /opt/tenx/rfs.sh clean 1440
+    */10 * * * * root sudo -u "$(stat -c \%U /opt/splunk/var)" sh /opt/tenx/rfs.sh clean 60
     ```
 
     Cron runs the job only when root owns its file and no other user can write to it:
@@ -266,13 +282,35 @@ The add-on can also run on a heavy forwarder. The heavy forwarder writes the cho
     chmod 644 /opt/tenx/rfs.sh /etc/cron.d/tenx-rfs
     ```
 
-    Every ten minutes the job deletes the files that are older than 1440 minutes and that the add-on has read to the end. When it cannot read the saved positions, it deletes nothing.
+    Every ten minutes the job deletes files older than 60 minutes once the add-on has read them. When it cannot read the saved positions, it deletes nothing.
 
-    Files the add-on has not read stay, and they fill the disk while the add-on is stopped. Give the disk room for the longest stop, and for an indexer outage, in which the add-on stops reading at `buffer_limit`.
+    Files the add-on has not read stay, and they fill the disk while the add-on is stopped. In an indexer outage the add-on stops reading at `buffer_limit`.
 
     To list the files that have not been read to the end, run `sh /opt/tenx/rfs.sh unread` as the user Splunk runs as.
 
     For each further stanza, add a copy of the script under another name, with the stanza's name in place of `files` in the `positions=` line, and a job that runs it.
+
+??? tenx-monitoring "Step 5: Monitor the disk and the add-on"
+
+    Run both lines every few minutes from the host's monitoring, and alert when one fails. Set `20480`, in MB, to twice the raw volume that arrives in the time needed to react:
+
+    ```bash
+    df -Pm /opt/tenx/rfs | awk 'END { print $4 " MB free"; exit $4 < 20480 }'
+    pgrep -f '^/opt/splunk/etc/apps/[T]A-tenx-pipe/engine/tenx ' > /dev/null && echo "The add-on runs." || { echo "The add-on does not run."; false; }
+    ```
+
+    - **The add-on does not run:** read the lines with `tenx_pipe` in `$SPLUNK_HOME/var/log/splunk/splunkd.log`, then restart the heavy forwarder, which starts the add-on.
+    - **The disk fills up:** take the route off. Remove the `props.conf` stanza of step 2 and restart the heavy forwarder. New events then go to the indexers raw, and the add-on reads the files that are there.
+
+??? tenx-validate "Step 6: Check the result"
+
+    More than ten minutes after the restart, count the compact and the raw events of the last ten minutes:
+
+    ```spl
+    | tstats count as total count(tenx_sourcetype) as compact where index=* (sourcetype="XmlWinEventLog" OR tenx_sourcetype="XmlWinEventLog") _index_earliest=-10m earliest=0 by index | eval raw=total-compact | table index compact raw
+    ```
+
+    Each index with these events has a row, with `compact` above 0 and `raw` 0. Raw events are in an index the condition does not name, or do not pass through this heavy forwarder.
 
 <a id="file-relay"></a>
 

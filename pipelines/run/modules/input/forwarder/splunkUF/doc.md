@@ -157,11 +157,11 @@ graph LR
 
 ## Heavy forwarder
 
-The add-on can also run on a heavy forwarder. The heavy forwarder writes the chosen events to an ingest actions file destination, and the add-on reads those files. Each event keeps its time, host, source and index.
+The add-on can also run on a heavy forwarder. The heavy forwarder writes the chosen events to files through an ingest actions file destination, and the add-on reads these event files. Each event keeps its time, host, source and index.
 
-!!! warning "Keep free space on the disk of the file destination"
+!!! warning "Keep free space on the disk of the event files"
 
-    A guard turns the route off when the disk of its file destination runs low, and new events then arrive raw.
+    The file destination of the route writes the events to files. A guard turns the route off when the disk of the event files runs low: the route stays off, and new events arrive raw, until `rfs.sh on` is run.
 
     Where the guard does not run, or that disk fills faster than the guard works, Splunk loses events and may not report it.
 
@@ -178,7 +178,7 @@ These steps are for Splunk in `/opt/splunk` and the stanza `[tenx_pipe://files]`
     - **The 130 minutes:** a file takes events for up to 60, stays 60 more, and the clean-up runs every 10.
     - **Example:** 10 GB raw a day and a stop of 6 hours need about 9 GB.
 
-    Create the folder of the file destination, and give it to the user Splunk runs as:
+    Create the folder of the event files, and give it to the user Splunk runs as:
 
     ```bash
     mkdir -p /opt/tenx/rfs
@@ -187,7 +187,7 @@ These steps are for Splunk in `/opt/splunk` and the stanza `[tenx_pipe://files]`
 
 ??? tenx-config "Step 2: Set up the guard and the clean-up"
 
-    The guard turns the route off when the disk runs low, with no restart. New events then go to the indexers raw.
+    The guard turns the route off when the disk of the event files runs low, with no restart. New events then go to the indexers raw.
 
     The clean-up deletes files older than 60 minutes once the add-on has read them. Neither Splunk nor the add-on deletes the files.
 
@@ -195,7 +195,7 @@ These steps are for Splunk in `/opt/splunk` and the stanza `[tenx_pipe://files]`
 
     ```bash title="/opt/tenx/rfs.sh"
     #!/bin/sh
-    # Looks after the event files of the route to the Log10x add-on. Run it as the user Splunk runs as.
+    # Turns the route to the Log10x add-on on and off, and deletes the event files the add-on has read. Run it as the user Splunk runs as.
     #   guard            for a minute, turns the route off when the disk has less than floor MB free
     #   on, off          turns the route on or off, with no restart
     #   state            prints whether the route is on, and fails when it is off or the guard has stopped
@@ -254,7 +254,7 @@ These steps are for Splunk in `/opt/splunk` and the stanza `[tenx_pipe://files]`
     */10 * * * * root sudo -u "$(stat -c \%U /opt/splunk/var)" sh /opt/tenx/rfs.sh clean 60
     ```
 
-    Turn the route's switch on, then give both files to root. Cron runs a file only when root owns it and no other user can write to it:
+    Turn the route on, then give both files to root. Cron runs a file only when root owns it and no other user can write to it:
 
     ```bash
     sudo -u "$(stat -c %U /opt/splunk/var)" sh /opt/tenx/rfs.sh on
@@ -262,6 +262,8 @@ These steps are for Splunk in `/opt/splunk` and the stanza `[tenx_pipe://files]`
     ```
 
     The guard acts below 2048 MB free: twice what arrives in 30 seconds at 34 MB a second of event files. For a faster source, raise `floor` in `/opt/tenx/rfs.sh`.
+
+    The guard reads free space only: a disk out of inodes or over a quota, a failed disk, and the disk Splunk itself is installed on are outside it.
 
     Files the add-on has not read stay on the disk. In an indexer outage the add-on stops reading at `buffer_limit`.
 
@@ -271,7 +273,7 @@ These steps are for Splunk in `/opt/splunk` and the stanza `[tenx_pipe://files]`
 
     The route goes on the first heavy forwarder the events pass through. It does not apply to events that another heavy forwarder has already parsed.
 
-    The route has been run on Splunk 10.4.3. It is for a sourcetype with no ingest actions ruleset or destination of its own.
+    The route has been run on Splunk 10.4.3 and on no other version. It is for a sourcetype with no ingest actions ruleset or destination of its own.
 
     Create the folders of the two apps:
 
@@ -305,13 +307,14 @@ These steps are for Splunk in `/opt/splunk` and the stanza `[tenx_pipe://files]`
     [tenx_route_file]
     INGEST_EVAL = $pd:_destinationKey$=if(index=="<index>" AND isnull(tenx_sourcetype) AND json_extract(lookup("tenx_route", json_object("route", "tenx"), json_array("state")), "state")=="on", "rfs:tenx", null())
 
-    # The switch of the guard. When Splunk cannot read it, the events go to the indexers raw.
+    # The lookup that says whether the route is on. When Splunk cannot read it, the events go to the indexers raw.
     [tenx_route]
     filename = tenx_route.csv
     ```
 
     ```ini title="/opt/splunk/etc/apps/tenx_route/local/limits.conf"
-    # How often, in seconds, Splunk reads the lookups of index-time rules again. The switch of the route is one.
+    # How often, in seconds, Splunk reads the lookup files of index-time rules again. One of them is tenx_route.csv, which says whether the route is on.
+    # The setting applies to the whole forwarder: every lookup file that an index-time rule reads with lookup() is then read again every 10 seconds.
     [lookup]
     ingest_lookup_refresh_period_secs = 10
     ```
@@ -335,7 +338,7 @@ These steps are for Splunk in `/opt/splunk` and the stanza `[tenx_pipe://files]`
     [tenx_pipe://templates]
     disabled = 0
 
-    # Each compact event keeps the index of its original event. The index below is for a file record that names none.
+    # Each compact event keeps the index of its original event. Splunk uses the index below only when a line of the event files names no index.
     [tenx_pipe://files]
     format = rfs
     index = <index>
@@ -384,6 +387,8 @@ These steps are for Splunk in `/opt/splunk` and the stanza `[tenx_pipe://files]`
     ```
 
     Each index with these events has a row, with `compact` above 0 and `raw` 0. Raw events are in an index the condition does not name, do not pass through this heavy forwarder, or arrived while the route was off.
+
+    Compact events are indexed under the sourcetype `tenx_encoded`, and their field `tenx_sourcetype` holds the original sourcetype. Searches, alerts and dashboards on that sourcetype need the app's [`tx` macro](https://doc.log10x.com/apps/receiver/compact/splunk/#step-6-search).
 
 ??? tenx-delete "Step 7: Remove the route to the Log10x add-on"
 

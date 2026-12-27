@@ -95,7 +95,7 @@ graph LR
         event_start = ^\d{4}-\d{2}-\d{2}
         ```
 
-    If a deployment server installs the add-on, create the file in `etc/deployment-apps/TA-tenx-pipe/local` on that server. Each push replaces the whole add-on folder on the forwarder, `local` included.
+    If a deployment server installs the add-on, create the file in `etc/deployment-apps/TA-tenx-pipe/local` on that server, as the user Splunk runs as there. Each push replaces the whole add-on folder on the forwarder, `local` included.
 
     With the `_meta` line, the app applies the search-time field extractions of the original sourcetype to the expanded events.
 
@@ -124,11 +124,17 @@ graph LR
 
 ??? tenx-run "Step 4: Restart the forwarder"
 
-    Run this as the user the forwarder runs as:
+    Set `SPLUNK_HOME` to the forwarder's folder, such as `/opt/splunkforwarder`, and run this as root. The first line gives the files to the user the forwarder runs as, which must be able to read them:
 
     ```bash
-    "$SPLUNK_HOME/bin/splunk" restart
+    chown -R "$(stat -c %U:%G "$SPLUNK_HOME"/var)" "${SPLUNK_HOME:?}/etc/apps/TA-tenx-pipe" && {
+    unit=$(sed -n 's/^SPLUNK_SERVER_NAME *= *//p' "$SPLUNK_HOME"/etc/splunk-launch.conf | tail -n 1)
+    if [ -n "$unit" ] && systemctl cat "$unit" > /dev/null 2>&1; then systemctl restart "$unit"
+    else sudo -H -u "$(stat -c %U "$SPLUNK_HOME"/var)" "$SPLUNK_HOME"/bin/splunk restart; fi
+    }
     ```
+
+    Where systemd runs the forwarder, the lines restart the unit that `SPLUNK_SERVER_NAME` in `$SPLUNK_HOME/etc/splunk-launch.conf` names, such as `SplunkForwarder`.
 
     If a deployment server installs the add-on, set `restartSplunkd = true` for it, because the add-on starts only after a restart:
 
@@ -147,7 +153,7 @@ graph LR
 
     The events come back as their original text. An event that is still compact is waiting for its template, which the app loads every 5 minutes.
 
-    If no event arrives, look for the add-on's messages on the forwarder:
+    If no event arrives, look for the add-on's messages on the forwarder, as the user it runs as:
 
     ```bash
     grep tenx_pipe "$SPLUNK_HOME/var/log/splunk/splunkd.log"
@@ -171,12 +177,15 @@ These steps are for Splunk in `/opt/splunk` and the stanza `[tenx_pipe://files]`
 
     Create the indexes as in step 1 of the [setup](#setup). Then install the Log10x App and `TA-tenx-pipe` on the heavy forwarder, as the user Splunk runs as.
 
-    Put `/opt/tenx/rfs` on a disk of its own where possible. When the disk of the event files is full, Splunk loses events of the routed sourcetypes, and any other program that writes to the same disk fails too.
+    Put `/opt/tenx/rfs` on a disk of its own where possible. When the disk of the event files is full, Splunk loses events and may not report it, and any other program that writes to the same disk fails too.
 
-    To size that disk, add 130 minutes to the longest stop of the add-on or the indexers. Take twice the raw volume of the routed sourcetypes in that time, and add the guard's 2 GB.
+    The size of that disk is the sum of three:
 
-    - **The 130 minutes:** a file takes events for up to 60, stays 60 more, and the clean-up runs every 10.
-    - **Example with 10 GB raw a day and a stop of 6 hours:** 6 hours and 130 minutes bring about 3.4 GB raw. Twice that and the guard's 2 GB make about 9 GB.
+    1. Twice the raw volume the routed sourcetypes bring during the longest stop of the add-on or the indexers.
+    2. Twice the raw volume they bring in 130 minutes, the longest a file stays without a stop. A file takes events for up to 60, is kept 60 more, and the clean-up runs every 10.
+    3. The guard's 2 GB.
+
+    With 10 GB raw a day and a stop of 6 hours, that is 5 GB, 1.8 GB and 2 GB, so about 9 GB.
 
     Create the folder of the event files. The user Splunk runs as must be able to enter both folders, whatever the umask of root:
 
@@ -265,7 +274,7 @@ These steps are for Splunk in `/opt/splunk` and the stanza `[tenx_pipe://files]`
 
     The guard acts below 2048 MB free: twice what arrives in 30 seconds at 34 MB a second of event files. For a faster source, raise `floor` in `/opt/tenx/rfs.sh`.
 
-    The guard reads the free space of the disk that holds `/opt/tenx/rfs`, also where `/opt/splunk` is on the same disk. A separate disk of `/opt/splunk`, a disk out of inodes or over a quota, and a failed disk are outside it.
+    The guard reads the free space of the disk that holds `/opt/tenx/rfs`, also where `/opt/splunk` is on the same disk. The guard does not act when a separate disk of `/opt/splunk` is full, when a disk is out of inodes or over a quota, or when a disk fails.
 
     Files the add-on has not read stay on the disk. In an indexer outage the add-on stops reading at `buffer_limit`.
 
@@ -398,7 +407,7 @@ These steps are for Splunk in `/opt/splunk` and the stanza `[tenx_pipe://files]`
 
     Compact events are indexed under the sourcetype `tenx_encoded`, and their field `tenx_sourcetype` holds the original sourcetype. Searches, alerts and dashboards on that sourcetype need the app's [`tx` macro](https://doc.log10x.com/apps/receiver/compact/splunk/#step-6-search).
 
-    A search left with `sourcetype=XmlWinEventLog` does not return the compact events. Write `tenx_sourcetype=XmlWinEventLog` in its place, before the `tx` macro.
+    A search left with `sourcetype=XmlWinEventLog` and no macro does not return the compact events. Write the sourcetype after the `tx` macro:
 
     === "Before"
 
@@ -406,11 +415,19 @@ These steps are for Splunk in `/opt/splunk` and the stanza `[tenx_pipe://files]`
         index=<index> sourcetype=XmlWinEventLog "connection refused" | stats count by host
         ```
 
-    === "After, for the compact events"
+    === "After, for the raw and the compact events"
 
         ```spl
-        index=<index> tenx_sourcetype=XmlWinEventLog `tx` "connection refused" | stats count by host
+        index=<index> `tx` sourcetype=XmlWinEventLog "connection refused" | stats count by host
         ```
+
+    Use this form in alerts too, because events that arrive while the route is off are raw.
+
+    The search returns the raw events once the app's `tenx-raw-events` macro names them. Under **Settings** → **Advanced search** → **Search macros**, set the macro to this, or add this with `OR`:
+
+    ```spl
+    (index=<index> sourcetype::XmlWinEventLog)
+    ```
 
     A `tstats` count takes both names and no macro:
 

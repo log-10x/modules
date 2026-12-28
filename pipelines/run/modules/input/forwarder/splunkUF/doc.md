@@ -42,6 +42,8 @@ graph LR
 
 Run every command as the user that the Universal Forwarder, or Splunk, runs as on that host. None needs root, except the restart of a systemd unit on a host that keeps it to root.
 
+The lines that restart Splunk use systemd where a systemd unit runs it. On a host where only root may do that, they print the one line for root to run.
+
 ??? tenx-step-deploy "Step 1: Prepare Splunk"
 
     Create two indexes on the indexers:
@@ -53,16 +55,20 @@ Run every command as the user that the Universal Forwarder, or Splunk, runs as o
 
 ??? tenx-deploy "Step 2: Install the add-on"
 
-    Download the add-on and extract it into the forwarder's apps folder:
+    Download the add-on and extract it into the forwarder's apps folder. A download or a checksum that fails stops the block:
 
     ```bash
-    curl -LO https://github.com/log-10x/pipeline-releases/releases/download/<version>/TA-tenx-pipe-<version>-linux-x86_64.tar.gz
-    echo "<sha256>  TA-tenx-pipe-<version>-linux-x86_64.tar.gz" | sha256sum -c \
-      && tar -xzf TA-tenx-pipe-<version>-linux-x86_64.tar.gz -C "$SPLUNK_HOME/etc/apps"
-    mkdir -p "$SPLUNK_HOME/etc/apps/TA-tenx-pipe/local"
+    sum="<sha256>  /tmp/TA-tenx-pipe-<version>-linux-x86_64.tar.gz"
+    { echo "$sum" | sha256sum -c > /dev/null 2>&1 || curl -fL -o /tmp/TA-tenx-pipe-<version>-linux-x86_64.tar.gz https://github.com/log-10x/pipeline-releases/releases/download/<version>/TA-tenx-pipe-<version>-linux-x86_64.tar.gz; } \
+      && echo "$sum" | sha256sum -c \
+      && tar -xzf /tmp/TA-tenx-pipe-<version>-linux-x86_64.tar.gz -C "$SPLUNK_HOME/etc/apps" \
+      && mkdir -p "$SPLUNK_HOME/etc/apps/TA-tenx-pipe/local" \
+      && rm -f /tmp/TA-tenx-pipe-<version>-linux-x86_64.tar.gz
     ```
 
     `<version>` is an engine release from the [releases](https://github.com/log-10x/pipeline-releases/releases) page, and `<sha256>` is the checksum that page shows beside the archive.
+
+    If the host has no outbound route, download the archive on another machine and copy it to `/tmp`. The block then skips the download.
 
     On a deployment server, use `$SPLUNK_HOME/etc/deployment-apps` in place of `$SPLUNK_HOME/etc/apps`.
 
@@ -130,13 +136,11 @@ Run every command as the user that the Universal Forwarder, or Splunk, runs as o
 
     ```bash
     unit=$(sed -n 's/^SPLUNK_SERVER_NAME *= *//p' "$SPLUNK_HOME"/etc/splunk-launch.conf | tail -n 1)
-    if [ -z "$unit" ] || ! systemctl cat "$unit" > /dev/null 2>&1; then "$SPLUNK_HOME"/bin/splunk restart
+    if [ -z "$unit" ] || ! systemctl show -p LoadState "$unit" 2> /dev/null | grep -qx LoadState=loaded; then "$SPLUNK_HOME"/bin/splunk restart
     elif ! systemctl --no-ask-password restart "$unit"; then
       echo "This host did not let $(id -un) restart the systemd unit $unit. Run this line as root, then go on: systemctl restart $unit"; false
     fi
     ```
-
-    Where systemd runs the forwarder, the lines restart the unit that `SPLUNK_SERVER_NAME` in `$SPLUNK_HOME/etc/splunk-launch.conf` names, such as `SplunkForwarder`. On a host that keeps that restart to root, they print the one line to run as root.
 
     If a deployment server installs the add-on, set `restartSplunkd = true` for it, because the add-on starts only after a restart:
 
@@ -163,7 +167,7 @@ Run every command as the user that the Universal Forwarder, or Splunk, runs as o
 
     If the forwarder also monitors these files, disable that `[monitor://...]` stanza once the compact events arrive, and restart the forwarder as in step 4.
 
-    From the restart that started the add-on to this one, each new line reaches Splunk raw and compact, so a count over that window counts it twice.
+    From the restart that started the add-on to this one, each new line reaches Splunk raw and compact, so a count over that window counts it twice. Where root runs this last restart, the window lasts until then.
 
 <a id="receiver-beside-a-heavy-forwarder"></a>
 
@@ -181,15 +185,29 @@ These steps are for Splunk in `/opt/splunk` and the stanza `[tenx_pipe://files]`
 
 Run every command of these steps as the user Splunk runs as on that host. None needs root, except the optional mount of a disk, and the restart of a systemd unit on a host that keeps it to root.
 
+The lines that restart Splunk use systemd where a systemd unit runs it. On a host where only root may do that, they print the one line for root to run.
+
 ??? tenx-step-deploy "Step 1: Prepare the heavy forwarder"
 
-    Create the indexes as in step 1 of the [setup](#setup). Then install the Log10x App and `TA-tenx-pipe` on the heavy forwarder.
+    Create the indexes as in step 1 of the [setup](#setup). Then install the Log10x App on the heavy forwarder.
 
-    Create the folder of the event files, and the folders of the two apps:
+    Install the add-on, and create the folders of the two apps. `<version>` and `<sha256>` are those of step 2 of the setup:
 
     ```bash
-    mkdir -p /opt/splunk/var/tenx_rfs
-    mkdir -p /opt/splunk/etc/apps/TA-tenx-pipe/local /opt/splunk/etc/apps/tenx_route/local /opt/splunk/etc/apps/tenx_route/bin
+    sum="<sha256>  /tmp/TA-tenx-pipe-<version>-linux-x86_64.tar.gz"
+    { echo "$sum" | sha256sum -c > /dev/null 2>&1 || curl -fL -o /tmp/TA-tenx-pipe-<version>-linux-x86_64.tar.gz https://github.com/log-10x/pipeline-releases/releases/download/<version>/TA-tenx-pipe-<version>-linux-x86_64.tar.gz; } \
+      && echo "$sum" | sha256sum -c \
+      && tar -xzf /tmp/TA-tenx-pipe-<version>-linux-x86_64.tar.gz -C /opt/splunk/etc/apps \
+      && mkdir -p /opt/splunk/etc/apps/TA-tenx-pipe/local /opt/splunk/etc/apps/tenx_route/local /opt/splunk/etc/apps/tenx_route/bin \
+      && rm -f /tmp/TA-tenx-pipe-<version>-linux-x86_64.tar.gz
+    ```
+
+    If the heavy forwarder has no outbound route, download the archive on another machine and copy it to `/tmp`. The block then skips the download.
+
+    Create the folder of the event files. The block also prints the free space of its disk:
+
+    ```bash
+    mkdir -p /opt/splunk/var/tenx_rfs && df -h /opt/splunk/var/tenx_rfs
     ```
 
     When the disk of the event files is full, Splunk loses events and may not report it, and any other program that writes to the same disk fails too.
@@ -395,15 +413,13 @@ Run every command of these steps as the user Splunk runs as on that host. None n
 
     ```bash
     unit=$(sed -n 's/^SPLUNK_SERVER_NAME *= *//p' /opt/splunk/etc/splunk-launch.conf | tail -n 1)
-    if [ -z "$unit" ] || ! systemctl cat "$unit" > /dev/null 2>&1; then /opt/splunk/bin/splunk restart
+    if [ -z "$unit" ] || ! systemctl show -p LoadState "$unit" 2> /dev/null | grep -qx LoadState=loaded; then /opt/splunk/bin/splunk restart
     elif ! systemctl --no-ask-password restart "$unit"; then
       echo "This host did not let $(id -un) restart the systemd unit $unit. Run this line as root, then go on: systemctl restart $unit"; false
     fi
     ```
 
     Every source that passes through this heavy forwarder pauses during the restart.
-
-    Where systemd runs Splunk, the lines restart the unit that `SPLUNK_SERVER_NAME` in `/opt/splunk/etc/splunk-launch.conf` names, such as `Splunkd`. On a host that keeps that restart to root, they print the one line to run as root.
 
     The stanza reads every sourcetype under `/opt/splunk/var/tenx_rfs`. It takes no `_meta` line, because each event brings its own sourcetype.
 
@@ -436,11 +452,11 @@ Run every command of these steps as the user Splunk runs as on that host. None n
     | tstats count as total count(tenx_sourcetype) as compact where index=* (sourcetype="XmlWinEventLog" OR tenx_sourcetype="XmlWinEventLog") _index_earliest=-10m earliest=0 by index | eval raw=total-compact | table index compact raw
     ```
 
-    Each index with these events has a row, with `compact` above 0 and `raw` 0. Raw events are in an index the condition does not name, do not pass through this heavy forwarder, or arrived while the route was off.
+    Each index with these events has a row, with `compact` above 0 and `raw` 0. Raw events arrived while the route was off, are in an index the condition does not name, or do not pass through this heavy forwarder.
 
 ??? tenx-step-dashboard "Step 7: Change the searches on the sourcetype"
 
-    Compact events are indexed under the sourcetype `tenx_encoded`, and their field `tenx_sourcetype` holds the original sourcetype. Searches, alerts and dashboards on that sourcetype need the app's [`tx` macro](https://doc.log10x.com/apps/receiver/compact/splunk/#step-6-search).
+    Compact events are indexed under the sourcetype `tenx_encoded`, unless the app's `tenx-original-sourcetype` transform is turned on, and their field `tenx_sourcetype` holds the original sourcetype. Searches, alerts and dashboards on that sourcetype need the app's [`tx` macro](https://doc.log10x.com/apps/receiver/compact/splunk/#step-6-search).
 
     Without `tx`, a search on `sourcetype=XmlWinEventLog` does not return the compact events. Write the sourcetype after the macro:
 
@@ -487,7 +503,7 @@ Run every command of these steps as the user Splunk runs as on that host. None n
     ```bash
     rm -f /opt/splunk/etc/apps/tenx_route/local/props.conf
     unit=$(sed -n 's/^SPLUNK_SERVER_NAME *= *//p' /opt/splunk/etc/splunk-launch.conf | tail -n 1)
-    if [ -z "$unit" ] || ! systemctl cat "$unit" > /dev/null 2>&1; then /opt/splunk/bin/splunk restart
+    if [ -z "$unit" ] || ! systemctl show -p LoadState "$unit" 2> /dev/null | grep -qx LoadState=loaded; then /opt/splunk/bin/splunk restart
     elif ! systemctl --no-ask-password restart "$unit"; then
       echo "This host did not let $(id -un) restart the systemd unit $unit. Run this line as root, then go on: systemctl restart $unit"; false
     fi
@@ -514,26 +530,29 @@ Run every command of these steps as the user Splunk runs as on that host. None n
 
     If it lists files or events instead, read the lines with `tenx_pipe` in `/opt/splunk/var/log/splunk/splunkd.log`, then run it again.
 
-    Remove the two apps, one of which runs the guard and the clean-up, and restart:
+    Turn the two apps off, one of which runs the guard and the clean-up, and restart:
 
     ```bash
-    rm -rf /opt/splunk/etc/apps/tenx_route /opt/splunk/etc/apps/TA-tenx-pipe
+    printf '[install]\nstate = disabled\n' > /opt/splunk/etc/apps/tenx_route/local/app.conf
+    printf '[install]\nstate = disabled\n' > /opt/splunk/etc/apps/TA-tenx-pipe/local/app.conf
     unit=$(sed -n 's/^SPLUNK_SERVER_NAME *= *//p' /opt/splunk/etc/splunk-launch.conf | tail -n 1)
-    if [ -z "$unit" ] || ! systemctl cat "$unit" > /dev/null 2>&1; then /opt/splunk/bin/splunk restart
+    if [ -z "$unit" ] || ! systemctl show -p LoadState "$unit" 2> /dev/null | grep -qx LoadState=loaded; then /opt/splunk/bin/splunk restart
     elif ! systemctl --no-ask-password restart "$unit"; then
       echo "This host did not let $(id -un) restart the systemd unit $unit. Run this line as root, then go on: systemctl restart $unit"; false
     fi
     ```
 
-    Delete the files of the install. Where `/opt/splunk/var/tenx_rfs` is a disk of its own, the first line empties it and says that it is busy. The mount point stays until root unmounts the disk and removes its line from `/etc/fstab`.
+    Delete the two apps and their files. This deletes nothing while the add-on runs. Where root restarts Splunk, run it after root's line.
 
     ```bash
-    rm -rf /opt/splunk/var/tenx_rfs /opt/splunk/var/lib/splunk/modinputs/tenx_pipe /opt/splunk/var/log/splunk/tenx_route.log
+    if pgrep -f '^/opt/splunk/etc/apps/[T]A-tenx-pipe/engine/tenx ' > /dev/null; then echo "Nothing deleted: the add-on still runs until Splunk restarts."; else rm -rf /opt/splunk/etc/apps/tenx_route /opt/splunk/etc/apps/TA-tenx-pipe /opt/splunk/var/tenx_rfs /opt/splunk/var/lib/splunk/modinputs/tenx_pipe /opt/splunk/var/log/splunk/tenx_route.log; fi
     # The engine of the add-on works in this folder. Delete it once no engine runs:
     pgrep -f '[T]A-tenx-pipe/engine/tenx ' > /dev/null && echo "Kept /tmp/tenx: an engine of the add-on still runs." || rm -rf /tmp/tenx
     # This prints "nothing left", or the files that remain:
-    find /opt/splunk/var/tenx_rfs /opt/splunk/var/lib/splunk/modinputs/tenx_pipe /opt/splunk/var/log/splunk/tenx_route.log /tmp/tenx 2>/dev/null | grep . || echo "nothing left"
+    find /opt/splunk/etc/apps/tenx_route /opt/splunk/etc/apps/TA-tenx-pipe /opt/splunk/var/tenx_rfs /opt/splunk/var/lib/splunk/modinputs/tenx_pipe /opt/splunk/var/log/splunk/tenx_route.log /tmp/tenx 2>/dev/null | grep . || echo "nothing left"
     ```
+
+    Where `/opt/splunk/var/tenx_rfs` is a disk of its own, the block empties it and says that it is busy. The mount point stays until root unmounts the disk and removes its line from `/etc/fstab`.
 
     Optional, only where nobody searches on this instance and no other host sends compact events through it: remove the app's `_indexers` package. Splunk stops using it at its next restart.
 

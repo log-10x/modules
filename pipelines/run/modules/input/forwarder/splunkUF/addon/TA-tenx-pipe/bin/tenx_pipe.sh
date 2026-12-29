@@ -297,13 +297,14 @@ start_engine() {
 		${FIELDS:+"@run/fields/$FIELDS.yaml"} splunkUFSettings "$DIR/engine.conf" >/dev/null 4>&- &
 	PID=$!
 }
-# supervise: starts an engine that ended again after ten seconds. The wait doubles, up to five
-# minutes, while the engine ends within a minute of its start.
+# supervise: starts an engine that ended again after ten seconds, or after one where splunkd sends to
+# its port, since splunkd tries again without a pause. The wait doubles, up to five minutes, while the
+# engine ends within a minute of its start.
 supervise() {
 	kill -0 "$PID" 2>/dev/null && return
 	uptime
 	if [ -n "$PID" ]; then
-		if [ $((NOW - SINCE)) -ge 60 ]; then DELAY=10; else DELAY=$((DELAY * 2)); fi
+		if [ $((NOW - SINCE)) -ge 60 ]; then DELAY=10; [ "$TAKES" != port ] || DELAY=1; else DELAY=$((DELAY * 2)); fi
 		[ "$DELAY" -gt 300 ] && DELAY=300
 		echo "tenx_pipe: [tenx_pipe://$NAME] the engine ended; it starts again in $DELAY seconds" >&2
 		PID=; SINCE=$NOW
@@ -333,7 +334,7 @@ for s in $SOURCES; do
 	SETTINGS=$(cat "$CONF/$NAME")
 	[ "$(cat "$DIR/engine.conf" 2>/dev/null)" = "$SETTINGS" ] || put "$DIR/engine.conf" "$SETTINGS" ||
 		die "cannot write $DIR/engine.conf"
-	BLOCK=262144; DELAY=5; PID=; SENT=
+	BLOCK=262144; DELAY=5; [ "$TAKES" != port ] || DELAY=1; PID=; SENT=
 	resume
 	[ "$TAKES" = left ] || start_engine
 	STARTED="$STARTED $PID"

@@ -43,6 +43,7 @@ END {
 	if (!t) fatal("enable the stanza [tenx_pipe://templates]")
 	if (ckpt == "") fatal("splunkd sent no checkpoint_dir")
 	engine = val[t, "engine"] != "" ? val[t, "engine"] : home "/engine"
+	tenx = val[t, "engine"] != "" ? engine "/tenx" : home "/linux_" arch "/bin/tenx"
 	limit = val[t, "buffer_limit"] != "" ? val[t, "buffer_limit"] : "1G"
 	replay = val[t, "replay"] != "" ? val[t, "replay"] : "5"
 	if (replay !~ /^[0-9]+$/) fatal("[tenx_pipe://templates] replay must be a number of seconds")
@@ -57,7 +58,7 @@ END {
 		s = name[k]; p = val[k, "path"]; es = val[k, "event_start"]; st = val[k, "start"]; fields = val[k, "fields"]
 		h = val[k, "host"]; if (h == "" || h ~ /^\$/) h = server_host
 		format = val[k, "format"]; if (format == "") format = "text"
-		if (format == "rfs" && p == "") p = "/opt/tenx/rfs/year=*/month=*/day=*/sourcetype=*/*.ndjson"
+		if (format == "rfs" && p == "") p = splunk "/var/tenx_rfs/year=*/month=*/day=*/sourcetype=*/*.ndjson"
 		read = val[k, "read_limit"]; if (read == "") read = "2M"
 		if (st == "") st = format == "rfs" ? "head" : "end"
 		e = ""
@@ -102,6 +103,7 @@ END {
 	print "SOURCES=" shq(list) > shell
 	print "CKPT=" shq(ckpt) > shell
 	print "ENGINE=" shq(engine) > shell
+	print "TENX=" shq(tenx) > shell
 	print "LIMIT=" bytes(limit) > shell
 	print "REPLAY=" sprintf("%.0f", replay) > shell
 	print "COMPLETE=1" > shell

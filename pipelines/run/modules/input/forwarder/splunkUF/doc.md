@@ -119,11 +119,10 @@ The setup restarts the Universal Forwarder once, and a second time where the for
 
     | Name | Meaning | Default |
     |------|---------|---------|
-    | `path` | An absolute file path, or a pattern with `*`, `?` or `[..]` | Required. With `format = rfs`, the files under `$SPLUNK_HOME/var/tenx_rfs` |
-    | `format` | `text`, or `rfs` for the files of an ingest actions file destination | `text` |
+    | `path` | An absolute file path, or a pattern with `*`, `?` or `[..]` | Required |
     | `index` | The index for the compact events | The forwarder's default index |
     | `host` | The host of each event | The forwarder's host name |
-    | `start` | Where the first start reads existing files: `end` or `head` | `end`. With `format = rfs`, `head` |
+    | `start` | Where the first start reads existing files: `end` or `head` | `end` |
     | `read_limit` | The most bytes read from the files in a second, such as `20M`. `0` sets no limit | `2M` |
     | `event_start` | A Java regular expression found in the first line of each event. Other lines join the event before them | Each line is an event |
     | `fields` | The source's [field profile](https://doc.log10x.com/run/transform/fields/), such as `sysmon` | None |
@@ -193,13 +192,17 @@ The destination `http://127.0.0.1:9710` and the rule `tenx_compact` are in the a
 
 !!! note "Delivery"
 
-    The same as Splunk's own S3 output: while the engine is down Splunk keeps the events in memory and sends them again. A restart of Splunk can lose the events of the routed sourcetypes that reached it in its last seconds.
+    The same as Splunk's own S3 output: while the engine is down, Splunk keeps the events in its memory and sends them again.
+
+    A restart of Splunk loses the events still in its memory: those that reached it in its last seconds, or all that wait while the engine is down.
+
+    An engine stopped in the middle of a batch gets the whole batch again, so some events can arrive twice.
 
 The route has been run on Splunk 10.4.3 and on no other version.
 
 ??? tenx-deploy "Step 1: Install the add-on"
 
-    Prepare the indexes and the Log10x App as in step 1 of the [setup](#setup).
+    Create the indexes and install the Log10x App on the search heads, as in step 1 of the [setup](#setup). On the heavy forwarder, the app is needed only for a sourcetype with a [field profile](https://doc.log10x.com/run/transform/fields/).
 
     Install the add-on on the heavy forwarder as in step 2 of the setup, with `SPLUNK_HOME` set to Splunk's folder, such as `/opt/splunk`.
 
@@ -222,7 +225,7 @@ The route has been run on Splunk 10.4.3 and on no other version.
     index=<index> tenx_sourcetype=XmlWinEventLog `tx`
     ```
 
-    The compact events come back as their original text. If none arrive, the lines with `tenx_pipe` in `$SPLUNK_HOME/var/log/splunk/splunkd.log` give the reason.
+    The compact events come back as their original text. If none arrive, the lines with `tenx_pipe` in `$SPLUNK_HOME/var/log/splunk/splunkd.log` give the reason, such as a taken port.
 
     Searches, alerts and dashboards on the sourcetype need the app's [`tx` macro](https://doc.log10x.com/apps/receiver/compact/splunk/#step-6-search) before it:
 
@@ -234,9 +237,9 @@ The route has been run on Splunk 10.4.3 and on no other version.
 
 ??? tenx-delete "Remove the add-on"
 
-    Delete the two lines of each sourcetype, and restart Splunk as in step 3. New events then go to the indexers raw, and the add-on sends the events it still holds.
+    Delete the two lines of each sourcetype, and restart Splunk as in step 3. New events then go to the indexers raw.
 
-    The add-on's folder can be deleted once `$SPLUNK_HOME/var/lib/splunk/modinputs/tenx_pipe/routed` is gone. The add-on removes that folder after its last event.
+    The add-on's folder can be deleted once its waiting events are sent, which is when the add-on has deleted `$SPLUNK_HOME/var/lib/splunk/modinputs/tenx_pipe/routed`.
 
 <a id="file-relay"></a>
 
@@ -264,6 +267,9 @@ Before the add-on is removed, let it send the events that wait there. Lines that
 
 - Each source stanza runs its own engine, with a heap of up to 1 GB. A stanza can match many files.
 - On a heavy forwarder, one engine takes the events of all the named sourcetypes.
+- On a heavy forwarder, the engine takes events only from the user Splunk runs as.
+- While the engine on a heavy forwarder is down, another user logged in to the same server could take the port.
+- Splunk also writes many lines a second to `splunkd.log` while that engine is down.
 - A file that two stanzas match is indexed twice.
 - The forwarder must log at the level `INFO`, its default. The add-on learns from `splunkd.log` where the forwarder sends.
 - The forwarder must connect to its indexers directly. Through a SOCKS proxy the add-on sees no connection, and the events wait on disk.

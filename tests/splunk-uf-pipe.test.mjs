@@ -33,7 +33,7 @@ const TEMPLATES = { index: 'tenx_dml', disabled: '0' };
 
 function generate(stanzas, ckpt = mkdtempSync(join(tmpdir(), 'tenx-pipe-'))) {
   const out = mkdtempSync(join(tmpdir(), 'tenx-conf-'));
-  const r = spawnSync('awk', ['-v', 'home=/opt/ta', '-v', `out=${out}`, '-f', join(bin, 'tenx_pipe.awk')],
+  const r = spawnSync('awk', ['-v', 'home=/opt/ta', '-v', 'arch=x86_64', '-v', 'splunk=/opt/splunk', '-v', `out=${out}`, '-f', join(bin, 'tenx_pipe.awk')],
     { input: input(ckpt, stanzas), encoding: 'utf8' });
   const sources = Object.fromEntries(readdirSync(out).filter((name) => name !== '.shell').map((name) =>
     [name, Object.fromEntries(readFileSync(join(out, name), 'utf8').split('\n').filter(Boolean)
@@ -64,7 +64,7 @@ test('format = rfs reads the files of an ingest actions file destination from th
   assert.equal(r.code, 0, r.stderr);
   assert.equal(r.settings.format, 'rfs');
   assert.equal(r.settings.start, 'head');
-  assert.equal(r.settings.path, '/opt/tenx/rfs/year=*/month=*/day=*/sourcetype=*/*.ndjson');
+  assert.equal(r.settings.path, '/opt/splunk/var/tenx_rfs/year=*/month=*/day=*/sourcetype=*/*.ndjson');
   const own = generate({ templates: TEMPLATES, a: { format: 'rfs', path: '/data/rfs/*.ndjson', start: 'end' } });
   assert.equal(own.settings.path, '/data/rfs/*.ndjson');
   assert.equal(own.settings.start, 'end');
@@ -80,6 +80,7 @@ test('settings a stanza leaves out take their defaults', () => {
   assert.equal(r.settings.limit, String(1024 ** 3));
   assert.ok(!('index' in r.settings) && !('event_start' in r.settings));
   assert.match(r.shell, /^ENGINE='\/opt\/ta\/engine'$/m);
+  assert.match(r.shell, /^TENX='\/opt\/ta\/linux_x86_64\/bin\/tenx'$/m);
   assert.match(r.shell, /^FIELDS_1=''$/m);
 });
 
@@ -924,7 +925,7 @@ test('build-addon.sh names the archive by version and host, and fails when a fil
     assert.equal(r.status, 0, r.stderr);
     const archive = join(dir, name, `TA-tenx-pipe-${version}-linux-${name}.tar.gz`);
     const list = spawnSync('tar', ['-tzf', archive], { encoding: 'utf8' }).stdout.split('\n');
-    for (const f of ['bin/tenx_pipe.sh', 'engine/tenx', 'engine/config/a.yaml', 'engine/symbols/a.10x.tar']) {
+    for (const f of ['bin/tenx_pipe.sh', `linux_${name}/bin/tenx`, 'engine/config/a.yaml', 'engine/symbols/a.10x.tar']) {
       assert.ok(list.includes(`TA-tenx-pipe/${f}`), f);
     }
     assert.ok(list.some((f) => /\/data\/templates\/./.test(f)), 'a folder is empty');
@@ -980,7 +981,7 @@ async function withEngine() {
     },
   };
 }
-const engineTest = { skip: !linux || !(TENX_PIPE_ENGINE || existsSync(join(addon, 'engine', 'tenx'))), timeout: 300000 };
+const engineTest = { skip: !linux || !(TENX_PIPE_ENGINE || existsSync(join(addon, `linux_${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}`, 'bin', 'tenx'))), timeout: 300000 };
 
 test('the engine reads a growing file through a rotation, each line once', engineTest, async () => {
   const e = await withEngine();

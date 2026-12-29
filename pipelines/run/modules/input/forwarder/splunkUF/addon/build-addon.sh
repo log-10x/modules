@@ -19,7 +19,7 @@ case "$(od -An -tx1 -N20 "$TENX" | tr -d ' \n')" in
 7f454c46????????????????????????????b700) ARCH=aarch64 ;;
 *) echo "$TENX is not a Linux executable for x86_64 or aarch64" >&2; exit 1 ;;
 esac
-VERSION=$(sed -n 's/^version *= *//p' "$HERE/TA-tenx-pipe/default/app.conf")
+VERSION=$(sed -n 's/^version *= *//p' "$HERE/TA-tenx-pipe/default/app.conf" | head -n 1)
 for f in config modules symbols; do
 	[ -e "$ENGINE/$f" ] || { echo "no $f in $ENGINE" >&2; exit 1; }
 done
@@ -28,11 +28,13 @@ OUT=$(cd "$3" && pwd)/TA-tenx-pipe
 
 rm -rf "$OUT"
 cp -R "$HERE/TA-tenx-pipe" "$OUT"
-rm -rf "$OUT/engine"
+rm -rf "$OUT/engine" "$OUT"/linux_*
+# app.manifest and app.conf have the same version.
+sed "s/^\( *\"version\": \)\"[^\"]*\"/\1\"$VERSION\"/" "$HERE/TA-tenx-pipe/app.manifest" > "$OUT/app.manifest"
 
-mkdir "$OUT/engine" "$OUT/engine/symbols"
-cp "$TENX" "$OUT/engine/tenx"
-chmod 755 "$OUT/engine/tenx"
+mkdir -p "$OUT/engine/symbols" "$OUT/linux_$ARCH/bin"
+cp "$TENX" "$OUT/linux_$ARCH/bin/tenx"
+chmod 755 "$OUT/linux_$ARCH/bin/tenx"
 cp "$ENGINE"/symbols/*.10x.tar "$OUT/engine/symbols/"
 # The add-on itself, the tests, the documentation and hidden files are not part of what the engine reads.
 COPY="$OUT/engine/copy.tar"

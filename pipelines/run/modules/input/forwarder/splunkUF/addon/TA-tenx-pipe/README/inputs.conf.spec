@@ -7,7 +7,7 @@
 path = <string>
 * An absolute file path or a glob with *, ? or [..]. Required in a source stanza
   with format = text.
-* Default: /opt/tenx/rfs/year=*/month=*/day=*/sourcetype=*/*.ndjson with format = rfs
+* Default: $SPLUNK_HOME/var/tenx_rfs/year=*/month=*/day=*/sourcetype=*/*.ndjson with format = rfs
 
 format = text|rfs
 * text: each line is an event, and its source is the path of the file.
@@ -45,7 +45,8 @@ read_limit = <size>
 engine = <string>
 * Only in [tenx_pipe://templates]: the folder of the Log10x engine, which holds
   the executable tenx and the folders config, modules and symbols.
-* Default: the folder "engine" of this add-on
+* Default: the engine in this add-on, linux_x86_64/bin/tenx, with the folders in
+  its folder "engine"
 
 buffer_limit = <size>
 * Only in [tenx_pipe://templates]: the most the events of one source stanza

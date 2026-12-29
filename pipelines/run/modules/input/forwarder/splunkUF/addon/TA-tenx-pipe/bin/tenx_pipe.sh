@@ -9,6 +9,7 @@
 # stops them when splunkd stops the input or exits.
 
 BIN=$(cd "$(dirname "$0")" && pwd)
+SPLUNK=${SPLUNK_HOME:-$(cd "$BIN/../../../.." && pwd)}
 
 case "${1:-}" in
 --scheme)
@@ -102,7 +103,7 @@ stop_engines() {
 }
 
 MISSING=
-for tool in awk cat cut grep head id ln ls mkdir mktemp mv readlink rm sed sleep tail tr wc; do
+for tool in awk cat cut grep head id ln ls mkdir mktemp mv readlink rm rmdir sed sleep tail tr uname wc; do
 	command -v "$tool" >/dev/null 2>&1 || MISSING="$MISSING $tool"
 done
 [ -z "$MISSING" ] || die "this host lacks commands the input needs:$MISSING"
@@ -111,12 +112,14 @@ tail --pid=$$ -s 0.2 --max-unchanged-stats=1 -q -n 0 /dev/null 2>/dev/null || di
 [ "$(id -u)" != 0 ] || die "the input does not run as root; run the forwarder as a user of its own"
 
 CONF=$(mktemp -d) || die "cannot create a temporary folder"
-trap 'rm -rf "$CONF"' EXIT
-awk -v home="${BIN%/*}" -v out="$CONF" -f "$BIN/tenx_pipe.awk" || exit 1
+# drop_conf: removes the temporary folder, which holds only files
+drop_conf() { rm "$CONF/.shell" "$CONF"/* 2>/dev/null; rmdir "$CONF"; }
+trap drop_conf EXIT
+awk -v home="${BIN%/*}" -v arch="$(uname -m)" -v splunk="$SPLUNK" -v out="$CONF" -f "$BIN/tenx_pipe.awk" || exit 1
 COMPLETE=
 . "$CONF/.shell"
 [ -n "$COMPLETE" ] || die "cannot write to the temporary folder $CONF"
-[ -x "$ENGINE/tenx" ] || die "no executable tenx in $ENGINE; set engine in [tenx_pipe://templates]"
+[ -x "$TENX" ] || die "no executable $TENX; this add-on is for another platform, or set engine in [tenx_pipe://templates]"
 
 # Two instances would read the same files and write to the same spool.
 # The lock is a symbolic link that names its owner, which a full disk still takes. The next start
@@ -192,7 +195,7 @@ export TENX_DRAIN_TIMEOUT_MS=3000
 #                       be down
 # In $CKPT:
 #   .run                "<splunkd> <time it started> $KIND" of the last run, then $INDEXERS
-LOGS="${SPLUNK_HOME:-$BIN/../../../..}/var/log/splunk"
+LOGS="$SPLUNK/var/log/splunk"
 PIECE=$((LIMIT / 8)); [ "$PIECE" -gt 16777216 ] && PIECE=16777216
 # The events go to file descriptor 4, so that a copy can return its count on stdout.
 exec 4>&1
@@ -279,7 +282,7 @@ setpriv --help 2>/dev/null | grep -q pdeathsig && DEATHSIG="setpriv --pdeathsig 
 start_engine() {
 	uptime; SINCE=$NOW
 	cd "$DIR" || return
-	TENX_LOG_PATH="$DIR/log/" $DEATHSIG "$ENGINE/tenx" -Xmx1g \
+	TENX_LOG_PATH="$DIR/log/" $DEATHSIG "$TENX" -Xmx1g \
 		@run/input/forwarder/splunkUF @apps/receiver receiverOptimize true groupJoinLines false \
 		varMaxRecurIndexes 0 timestampZone UTC timestampMaxPerObject 1 forwarderInputBytesLimit "$READ" \
 		${FIELDS:+"@run/fields/$FIELDS.yaml"} splunkUFSettings "$DIR/engine.conf" >/dev/null 4>&- &
@@ -328,7 +331,7 @@ for s in $SOURCES; do
 	keep
 done
 save_run
-rm -rf "$CONF"
+drop_conf
 trap - EXIT
 
 # As splunkd sends SIGTERM to its inputs it closes its outputs, and it drops what an input

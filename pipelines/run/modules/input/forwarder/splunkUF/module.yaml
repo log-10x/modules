@@ -26,6 +26,7 @@ module:
       defValue:
       doc: |
         The add-on writes this file and passes its path when it starts the
-        engine. It holds one `name=value` a line: the log files to read, the
+        engine. It holds one `name=value` a line: the log files to read or
+        the local port to listen on, the
         stanza, host and index of their events, the spool folder and its
         limit, and the file that keeps the read positions.

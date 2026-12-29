@@ -1,6 +1,9 @@
 # Reads the input configuration splunkd writes on stdin. Writes shell assignments to `out`/.shell
 # and the settings of the engine of each source stanza to `out`/<stanza>, one name=value a line. A
 # stanza with an error is skipped with a message on stderr, which splunkd writes to splunkd.log.
+# The stanza "routed" takes the events of the sourcetypes a props.conf routes to the add-on, on the
+# local port `port`. `routed` tells whether there are any, and `left` whether events of it still
+# wait to be sent.
 
 function unesc(s) {
 	gsub(/&lt;/, "<", s); gsub(/&gt;/, ">", s); gsub(/&quot;/, "\"", s); gsub(/&apos;/, "'", s)
@@ -57,28 +60,28 @@ END {
 		if (k == t || on(val[k, "disabled"])) continue
 		s = name[k]; p = val[k, "path"]; es = val[k, "event_start"]; st = val[k, "start"]; fields = val[k, "fields"]
 		h = val[k, "host"]; if (h == "" || h ~ /^\$/) h = server_host
-		format = val[k, "format"]; if (format == "") format = "text"
-		if (format == "rfs" && p == "") p = splunk "/var/tenx_rfs/year=*/month=*/day=*/sourcetype=*/*.ndjson"
-		read = val[k, "read_limit"]; if (read == "") read = "2M"
-		if (st == "") st = format == "rfs" ? "head" : "end"
+		r = s == "routed"
+		if (r && !routed && !left) continue
+		read = val[k, "read_limit"]; if (read == "") read = r ? "0" : "2M"
+		if (st == "" && !r) st = "end"
 		e = ""
 		if (!word(s) || s ~ /^\./) e = "the stanza name may hold only letters, digits and _ . : -, and may not begin with ."
-		else if (p == "") e = "path is required"
-		else if (p !~ /^\//) e = "path must begin with /"
+		else if (r && p st es != "") e = "path, start and event_start are for a stanza that reads files; give it another name"
+		else if (r && routed && port !~ /^[0-9]+$/) e = "remote.s3.endpoint of [rfs:tenx] in outputs.conf must be http://127.0.0.1:<port>"
+		else if (!r && p == "") e = "path is required"
+		else if (!r && p !~ /^\//) e = "path must begin with /"
 		else if (p ~ /[\r\n]/) e = "path may not hold a line break"
 		else if (!word(h)) e = "host may hold only letters, digits and _ . : -"
 		else if (val[k, "index"] != "" && !word(val[k, "index"])) e = "index may hold only letters, digits and _ . : -"
 		else if (es ~ /[\r\n]/) e = "event_start may not hold a line break"
-		else if (format != "text" && format != "rfs") e = "format must be text or rfs"
-		else if (format == "rfs" && es != "") e = "event_start is for format = text only"
-		else if (st != "end" && st != "head") e = "start must be end or head"
+		else if (!r && st != "end" && st != "head") e = "start must be end or head"
 		else if (fields != "" && fields !~ /^[A-Za-z0-9_-]+$/) e = "fields must be the name of a field profile, such as sysmon"
 		else if (!size(read) || bytes(read) + 0 > 2147483647) e = "read_limit must be a size below 2G, such as 20M, or 0 for no limit"
-		if (e != "") { warn("[tenx_pipe://" s "] skipped: " e); continue }
+		if (e != "") { warn("[tenx_pipe://" s "] skipped: " e); skipped = 1; continue }
 
 		settings = out "/" s
 		set("path", p)
-		if (format != "text") set("format", format)
+		if (r) { set("format", "rfs"); set("port", port) }
 		set("start", st)
 		set("event_start", es)
 		set("stanza", "tenx_pipe://" s)
@@ -88,17 +91,18 @@ END {
 		set("templates_host", thost)
 		if (word(val[t, "index"])) set("templates_index", val[t, "index"])
 		set("spool", ckpt "/" s "/spool")
-		set("positions", ckpt "/" s "/positions")
+		if (!r) set("positions", ckpt "/" s "/positions")
 		set("limit", bytes(limit))
 		if (close(settings) != 0) { warn("cannot write to the temporary folder " out); exit 1 }
 
 		sources++
 		list = list " " sources
 		print "NAME_" sources "=" shq(s) > shell
+		print "KIND_" sources "=" (!r ? "files" : routed ? "port" : "left") > shell
 		print "FIELDS_" sources "=" shq(fields) > shell
 		print "READ_" sources "=" (bytes(read) + 0 ? bytes(read) "B" : 0) > shell
 	}
-	if (!sources) { fatal("enable a source stanza with a path"); exit 1 }
+	if (!sources && skipped) exit 1
 
 	print "SOURCES=" shq(list) > shell
 	print "CKPT=" shq(ckpt) > shell

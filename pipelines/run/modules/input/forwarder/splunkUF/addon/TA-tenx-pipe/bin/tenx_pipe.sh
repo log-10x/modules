@@ -3,7 +3,8 @@
 # in Splunk's XML streaming format. One instance serves all stanzas.
 # Reads the configuration splunkd sends on stdin, writes the engine's settings to the checkpoint
 # directory (the folder splunkd keeps for this input's state) and runs one Log10x engine for each
-# source stanza. An engine tails the files of its stanza, compacts each event and writes the
+# source stanza. An engine tails the files of its stanza, or takes the events splunkd sends to its
+# local port, compacts each event and writes the
 # compact events and template records as <event> elements to a spool on disk. This script copies
 # the spools to stdout. It stays as the engines' parent, starts an engine that ended again, and
 # stops them when splunkd stops the input or exits.
@@ -16,7 +17,7 @@ case "${1:-}" in
 	cat <<'EOF'
 <scheme>
     <title>Log10x compact events</title>
-    <description>Tails files, compacts each event with the Log10x engine and indexes the compact events.</description>
+    <description>Reads log files or the events of routed sourcetypes, compacts each event with the Log10x engine and indexes the compact events.</description>
     <use_external_validation>false</use_external_validation>
     <use_single_instance>true</use_single_instance>
     <streaming_mode>xml</streaming_mode>
@@ -24,10 +25,6 @@ case "${1:-}" in
         <args>
             <arg name="path">
                 <title>File path or glob</title>
-                <required_on_create>false</required_on_create>
-            </arg>
-            <arg name="format">
-                <title>text, or rfs for the files of an ingest actions file destination</title>
                 <required_on_create>false</required_on_create>
             </arg>
             <arg name="fields">
@@ -113,9 +110,21 @@ tail --pid=$$ -s 0.2 --max-unchanged-stats=1 -q -n 0 /dev/null 2>/dev/null || di
 
 CONF=$(mktemp -d) || die "cannot create a temporary folder"
 # drop_conf: removes the temporary folder, which holds only files
-drop_conf() { rm "$CONF/.shell" "$CONF"/* 2>/dev/null; rmdir "$CONF"; }
+drop_conf() { rm "$CONF/.shell" "$CONF/.input" "$CONF"/* 2>/dev/null; rmdir "$CONF"; }
 trap drop_conf EXIT
-awk -v home="${BIN%/*}" -v arch="$(uname -m)" -v splunk="$SPLUNK" -v out="$CONF" -f "$BIN/tenx_pipe.awk" || exit 1
+# The sourcetypes to take are those a props.conf gives the rule tenx_compact. The port is that of the
+# destination the rule sends them to, so it is set in one place.
+btool() { "$SPLUNK/bin/splunk" btool "$@" 2>/dev/null; }
+ROUTED=; PORT=
+if btool props list | grep -qE '^(TRANSFORMS|RULESET)-[^=]*=(.*[ ,])?tenx_compact *(,|$)'; then
+	ROUTED=1
+	PORT=$(btool outputs list rfs:tenx | sed -n 's|^remote\.s3\.endpoint *= *http://127\.0\.0\.1:\([0-9]*\)/* *$|\1|p')
+fi
+cat > "$CONF/.input"
+LEFT=$(sed -n 's|.*<checkpoint_dir>\(.*\)</checkpoint_dir>.*|\1|p' "$CONF/.input")/routed
+[ -d "$LEFT" ] || LEFT=
+awk -v home="${BIN%/*}" -v arch="$(uname -m)" -v routed="$ROUTED" -v port="$PORT" -v left="${LEFT:+1}" \
+	-v out="$CONF" -f "$BIN/tenx_pipe.awk" "$CONF/.input" || exit 1
 COMPLETE=
 . "$CONF/.shell"
 [ -n "$COMPLETE" ] || die "cannot write to the temporary folder $CONF"
@@ -167,10 +176,10 @@ for p in $LEFT; do
 done
 
 # use <n>: takes up the source stanza <n>, whose state is in the folder $DIR. keep puts it back.
-VARS="PID SINCE DELAY W R POS BLOCK HIST SAVED CLOSED CLOSED_SAVED STALE"
+VARS="PID SINCE DELAY W R POS BLOCK HIST SAVED CLOSED CLOSED_SAVED STALE SENT"
 use() {
 	I=$1
-	eval "NAME=\$NAME_$I FIELDS=\$FIELDS_$I READ=\$READ_$I"
+	eval "NAME=\$NAME_$I FIELDS=\$FIELDS_$I READ=\$READ_$I TAKES=\$KIND_$I"
 	for v in $VARS; do eval "$v=\$${v}_$I"; done
 	DIR="$CKPT/$NAME"; SPOOL="$DIR/spool"
 }
@@ -324,15 +333,16 @@ for s in $SOURCES; do
 	SETTINGS=$(cat "$CONF/$NAME")
 	[ "$(cat "$DIR/engine.conf" 2>/dev/null)" = "$SETTINGS" ] || put "$DIR/engine.conf" "$SETTINGS" ||
 		die "cannot write $DIR/engine.conf"
-	BLOCK=262144; DELAY=5
+	BLOCK=262144; DELAY=5; PID=; SENT=
 	resume
-	start_engine
+	[ "$TAKES" = left ] || start_engine
 	STARTED="$STARTED $PID"
 	keep
 done
 save_run
 drop_conf
 trap - EXIT
+[ -n "$SOURCES" ] || echo "tenx_pipe: no stanza reads files and no props.conf names the rule tenx_compact, so no engine runs" >&2
 
 # As splunkd sends SIGTERM to its inputs it closes its outputs, and it drops what an input
 # writes from then on. It logs the shutdown first, so that line ends the copying. The script
@@ -425,8 +435,9 @@ hold() {
 finished() { [ "$R" -lt $((W - 1)) ] || { [ "$R" -lt "$W" ] && [ "$(size "$SPOOL/events")" -gt 0 ]; }; }
 # copy: one block of whole events from the spool to splunkd. Fails when there was none.
 copy() {
-	f=$(piece "$R"); n=$(size "$f")
+	f=$(piece "$R"); n=$(size "$f"); EMPTY=
 	if [ "$n" -le "$POS" ]; then
+		[ "$R" -lt "$W" ] || EMPTY=1
 		finished && [ "$(size "$f")" -le "$POS" ] || return 1
 		R=$((R + 1)); POS=0
 		return 0
@@ -443,7 +454,7 @@ copy() {
 			return 0
 		fi
 		# A finished piece may end in an event that an engine killed while writing left cut.
-		finished && [ "$(size "$f")" = "$n" ] || return 1
+		finished && [ "$(size "$f")" = "$n" ] || { EMPTY=1; return 1; }
 		c=$((n - POS))
 		;;
 	*)
@@ -477,6 +488,16 @@ EOT
 	done
 }
 
+# leave: removes the folder of a stanza that takes no more events, once splunkd has had all of them for
+# $REPLAY seconds
+leave() {
+	uptime
+	[ -n "$EMPTY" ] || { SENT=; return; }
+	[ $((NOW - ${SENT:=$NOW})) -gt "$REPLAY" ] || return
+	rm -r "$DIR" 2>/dev/null
+	SOURCES=$(for s in $SOURCES; do [ "$s" = "$I" ] || printf ' %s' "$s"; done)
+}
+
 LOOP=0; G=; SHUT=
 # splunkd's process runner can outlive splunkd for a few seconds, so the script also watches
 # splunkd itself.
@@ -491,9 +512,10 @@ while [ -z "$STOP" ] && splunkd_runs; do
 	for s in $SOURCES; do
 		use "$s"
 		hold
+		EMPTY=
 		[ "$G" = open ] && [ -z "$STOP" ] && copy && more=1
 		{ [ $((LOOP % 20)) = 0 ] || [ "$(size "$SPOOL/events")" -gt "$PIECE" ]; } && tidy
-		[ -z "$STOP" ] && supervise
+		if [ "$TAKES" = left ]; then leave; elif [ -z "$STOP" ]; then supervise; fi
 		keep
 	done
 	[ $((LOOP % 20)) = 0 ] && save_run
@@ -503,11 +525,17 @@ while [ -z "$STOP" ] && splunkd_runs; do
 done
 
 exec 2>/dev/null
-PIDS=
-for s in $SOURCES; do use "$s"; PIDS="$PIDS $PID"; [ -n "$SAVED" ] || save; done
+# splunkd still sends events to a port as it shuts down, so that engine runs until the SIGTERM.
+PIDS=; PORTS=
+for s in $SOURCES; do
+	use "$s"
+	if [ "$TAKES" = port ]; then PORTS="$PORTS $PID"; else PIDS="$PIDS $PID"; fi
+	[ -n "$SAVED" ] || save
+done
 stop_engines $PIDS
 if [ -n "$DOWN" ]; then
 	while [ -z "$ENDED" ] && splunkd_runs; do pause; done
 	STOP=1
 fi
+stop_engines $PORTS
 [ -n "$STOP" ]

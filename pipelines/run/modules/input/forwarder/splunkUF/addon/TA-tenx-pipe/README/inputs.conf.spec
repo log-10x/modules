@@ -7,8 +7,7 @@
 path = <string>
 * An absolute file path or a glob with *, ? or [..]. Required in a source stanza
   with format = text.
-* Default with format = rfs:
-  $SPLUNK_HOME/var/tenx_rfs/year=*/month=*/day=*/sourcetype=*/*.ndjson
+* Default: $SPLUNK_HOME/var/tenx_rfs/year=*/month=*/day=*/sourcetype=*/*.ndjson with format = rfs
 
 format = text|rfs
 * text: each line is an event, and its source is the path of the file.

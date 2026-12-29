@@ -29,6 +29,8 @@ OUT=$(cd "$3" && pwd)/TA-tenx-pipe
 rm -rf "$OUT"
 cp -R "$HERE/TA-tenx-pipe" "$OUT"
 rm -rf "$OUT/engine" "$OUT"/linux_*
+# app.manifest and app.conf have the same version.
+sed "s/^\( *\"version\": \)\"[^\"]*\"/\1\"$VERSION\"/" "$HERE/TA-tenx-pipe/app.manifest" > "$OUT/app.manifest"
 
 mkdir -p "$OUT/engine/symbols" "$OUT/linux_$ARCH/bin"
 cp "$TENX" "$OUT/linux_$ARCH/bin/tenx"

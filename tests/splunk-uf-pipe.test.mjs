@@ -744,7 +744,11 @@ test('a block splunkd was reading as it shut down is sent again', { skip: !linux
   const q = await f.start(4000, {}, QUIET);
   await q.stop();
   f.close();
-  assert.deepEqual(q.numbers(), run(1, 200));
+  // The pipe can take the whole first block before the shutdown. That block then counts as sent.
+  const sent = p.numbers(), again = q.numbers();
+  assert.deepEqual(sent, run(1, sent.length));
+  assert.deepEqual(again, run(again[0], 200));
+  assert.ok(sent.length >= again[0], `${sent.length} events before the shutdown, then from ${again[0]}`);
 });
 
 const lockFiles = (ckpt) => readdirSync(ckpt).filter((name) => name.includes('pid:['));

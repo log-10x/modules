@@ -66,6 +66,7 @@ The setup restarts the Universal Forwarder once, and a second time where the for
       && echo "$sum" | sha256sum -c \
       && tar -xzf /tmp/TA-tenx-pipe-<version>-linux-x86_64.tar.gz -C "$SPLUNK_HOME/etc/apps" \
       && mkdir -p "$SPLUNK_HOME/etc/apps/TA-tenx-pipe/local" \
+      && rm -f "$SPLUNK_HOME/etc/apps/TA-tenx-pipe/local/app.conf" \
       && { rm -f /tmp/TA-tenx-pipe-<version>-linux-x86_64.tar.gz 2> /dev/null || echo "The add-on is installed. The login that saved /tmp/TA-tenx-pipe-<version>-linux-x86_64.tar.gz can delete it."; }
     ```
 
@@ -140,11 +141,13 @@ The setup restarts the Universal Forwarder once, and a second time where the for
     Set `SPLUNK_HOME` to the forwarder's folder, such as `/opt/splunkforwarder`, and run this as the user the forwarder runs as:
 
     ```bash
+    { [ -x "$SPLUNK_HOME/etc/apps/TA-tenx-pipe/engine/tenx" ] || { echo "Not restarted: the add-on is not in $SPLUNK_HOME/etc/apps/TA-tenx-pipe. Run the step that installs it first."; false; }; } && {
     unit=$(sed -n 's/^SPLUNK_SERVER_NAME *= *//p' "$SPLUNK_HOME"/etc/splunk-launch.conf | tail -n 1)
     if [ -z "$unit" ] || ! systemctl show -p LoadState "$unit" 2> /dev/null | grep -qx LoadState=loaded; then "$SPLUNK_HOME"/bin/splunk restart
     elif ! systemctl --no-ask-password restart "$unit"; then
       echo "This host did not let $(id -un) restart the systemd unit $unit. Run this line as root, then go on: systemctl restart $unit"; false
     fi
+    }
     ```
 
     If a deployment server installs the add-on, set `restartSplunkd = true` for it, because the add-on starts only after a restart:
@@ -170,7 +173,13 @@ The setup restarts the Universal Forwarder once, and a second time where the for
     grep tenx_pipe "$SPLUNK_HOME/var/log/splunk/splunkd.log"
     ```
 
-    If the forwarder also monitors these files, disable that `[monitor://...]` stanza once the compact events arrive, and restart the forwarder as in step 4.
+    If the forwarder also monitors these files, leave that `[monitor://...]` stanza on until this prints `The add-on runs.` The name `app` in it is that of the stanza that reads the files:
+
+    ```bash
+    timeout 60 sh -c "runs() { [ -s $SPLUNK_HOME/var/lib/splunk/modinputs/tenx_pipe/app/positions ] && ! grep -qs '^state *= *disabled' $SPLUNK_HOME/etc/apps/TA-tenx-pipe/local/app.conf && pgrep -f '^$SPLUNK_HOME/etc/apps/[T]A-tenx-pipe/engine/tenx .*/app/engine.conf' > /dev/null; }; until runs && sleep 5 && runs; do sleep 1; done" && echo "The add-on runs." || echo "The add-on does not run. Where root restarts the forwarder, check first that root has run the line the last restart printed. Otherwise read the lines with tenx_pipe in $SPLUNK_HOME/var/log/splunk/splunkd.log."
+    ```
+
+    Then disable the `[monitor://...]` stanza, and restart the forwarder as in step 4.
 
     From the restart that started the add-on to this one, each new line reaches Splunk raw and compact, so a count over that window counts it twice. Where root runs this last restart, the window lasts until then.
 
@@ -206,7 +215,8 @@ These steps restart the heavy forwarder once in the install, and once in the rem
       && { echo "$sum" | sha256sum -c > /dev/null 2>&1 || curl -fL -o /tmp/TA-tenx-pipe-<version>-linux-x86_64.tar.gz https://github.com/log-10x/pipeline-releases/releases/download/<version>/TA-tenx-pipe-<version>-linux-x86_64.tar.gz; } \
       && echo "$sum" | sha256sum -c \
       && tar -xzf /tmp/TA-tenx-pipe-<version>-linux-x86_64.tar.gz -C /opt/splunk/etc/apps \
-      && mkdir -p /opt/splunk/etc/apps/TA-tenx-pipe/local /opt/splunk/etc/apps/tenx_route/local /opt/splunk/etc/apps/tenx_route/bin \
+      && mkdir -p /opt/splunk/etc/apps/TA-tenx-pipe/local /opt/splunk/etc/apps/tenx_route/local /opt/splunk/etc/apps/tenx_route/bin /opt/splunk/etc/apps/tenx_route/lookups \
+      && rm -f /opt/splunk/etc/apps/TA-tenx-pipe/local/app.conf /opt/splunk/etc/apps/tenx_route/local/app.conf \
       && { rm -f /tmp/TA-tenx-pipe-<version>-linux-x86_64.tar.gz 2> /dev/null || echo "The add-on is installed. The login that saved /tmp/TA-tenx-pipe-<version>-linux-x86_64.tar.gz can delete it."; }
     ```
 
@@ -225,10 +235,10 @@ These steps restart the heavy forwarder once in the install, and once in the rem
     The free space the disk needs is the sum of three:
 
     1. Twice the raw volume the routed sourcetypes bring during the longest stop of the add-on or the indexers.
-    2. Twice the raw volume they bring in 130 minutes, because a file can stay that long while the add-on runs.
+    2. Twice the raw volume they bring in 130 minutes.
     3. The guard's 2 GB.
 
-    A file takes events for up to 60 minutes and is kept 60 more, and the clean-up runs every 10.
+    The 130 minutes are the longest a file stays while the add-on runs. Splunk writes to a file for up to 60 minutes, the clean-up keeps it for 60 more, and it runs every ten.
 
     On the disk of Splunk's indexes add Splunk's `minFreeSpace`, 5 GB as shipped, because Splunk pauses indexing and starts no search below it.
 
@@ -267,7 +277,8 @@ These steps restart the heavy forwarder once in the install, and once in the rem
     switch=/opt/splunk/etc/apps/tenx_route/lookups/tenx_route.csv
     stamp=/opt/splunk/etc/apps/tenx_route/lookups/tenx_route.stamp
     log=/opt/splunk/var/log/splunk/tenx_route.log
-    positions=/opt/splunk/var/lib/splunk/modinputs/tenx_pipe/files/positions
+    # The add-on keeps a folder here for each of its stanzas. The script reads all of them, so one copy of it serves every stanza.
+    stanzas=/opt/splunk/var/lib/splunk/modinputs/tenx_pipe
     addon=/opt/splunk/etc/apps/TA-tenx-pipe
     rules=/opt/splunk/etc/apps/tenx-for-splunk
     cd / || exit 1
@@ -288,17 +299,25 @@ These steps restart the heavy forwarder once in the install, and once in the rem
     }
     # After a restart of Splunk the engine takes a moment to start, so a second look follows the first.
     engine_runs() { pgrep -f '^/opt/splunk/etc/apps/[T]A-tenx-pipe/engine/tenx ' > /dev/null || { sleep 15; pgrep -f '^/opt/splunk/etc/apps/[T]A-tenx-pipe/engine/tenx ' > /dev/null; }; }
+    # Before that restart splunkd has loaded neither the route nor the guard.
+    not_restarted() {
+      up=$(ps -o etimes= -p "$(head -n 1 /opt/splunk/var/run/splunk/splunkd.pid 2>/dev/null)" 2>/dev/null)
+      [ "${up:-0}" -gt $(( $(date +%s) - $(stat -c %Y "$addon/local/inputs.conf" 2>/dev/null || echo 0) )) ] || return
+      echo "Splunk has not restarted since the add-on's inputs.conf was written. Where root restarts Splunk, root's line comes first. The route is $now."
+    }
     is_on() { grep -qx 'tenx,on' "$switch" 2>/dev/null; }
     turn() {
       mkdir -p "${switch%/*}" && printf 'route,state\ntenx,%s\n' "$1" > "$switch.new" && mv -f "$switch.new" "$switch" || exit 1
       echo "$(date '+%Y-%m-%d %H:%M:%S %z') level=$2 route=$1 free_mb=$(free) floor_mb=$floor message=\"$3\"" >> "$log"
     }
+    positions() { for p in "$stanzas"/*/positions; do [ ! -r "$p" ] || { cat "$p"; echo; }; done; }
     # A last line that a full disk cut short counts as read.
     list() {
       want=$1; shift
-      find "$files" -name '*.ndjson' "$@" -printf '%s %p\n' 2>/dev/null | awk '
-        !files { n = $2; sub(/!$/, "", n); read[substr($0, index($0, "/"))] = n; next }
-        { n = $1; sub(/^[0-9]+ /, ""); print n - read[$0], $0 }' "$positions" files=1 - |
+      { positions; echo files; find "$files" -name '*.ndjson' "$@" -printf '%s %p\n' 2>/dev/null; } | awk '
+        $0 == "files" { files = 1; next }
+        !files { n = $2; sub(/!$/, "", n); f = substr($0, index($0, "/")); if (n + 0 > read[f] + 0) read[f] = n; next }
+        { n = $1; sub(/^[0-9]+ /, ""); print n - read[$0], $0 }' |
       while read -r rest f; do
         done=0
         if [ "$rest" -eq 0 ]; then done=1
@@ -309,11 +328,12 @@ These steps restart the heavy forwarder once in the install, and once in the rem
     has_files() { [ -n "$(find "$files" -name '*.ndjson' 2>/dev/null | head -n 1)" ]; }
     unread() {
       has_files || return
-      if [ -r "$positions" ]; then list 0; else echo "Cannot read $positions, so no file in $files counts as read."; fi
+      if [ -n "$(positions)" ]; then list 0; else echo "Cannot read $stanzas/*/positions, so no file in $files counts as read."; fi
     }
     # With no spool the add-on has read nothing. The last line of sent names the piece of the spool and the bytes of it that are sent.
-    unsent() (
-      cd "${positions%/*}/spool" 2>/dev/null || exit 0
+    unsent() { for d in "$stanzas"/*/spool; do unsent_in "$d"; done; }
+    unsent_in() (
+      cd "$1" 2>/dev/null || exit 0
       [ -s sent ] || { find "$PWD" -name 'events*'; exit 0; }
       tail -n 1 sent | {
         read -r _ piece bytes _; f=events; [ -e "$f.$piece" ] && f=$f.$piece
@@ -336,9 +356,11 @@ These steps restart the heavy forwarder once in the install, and once in the rem
       off) turn off WARN "Turned off by hand, so new events go to the indexers raw."; sh "$0" state || true ;;
       state) is_on && now=on || now=off
         if [ -z "$(find "$stamp" -mmin -3 2>/dev/null)" ]; then
+          not_restarted && exit 1
           echo "The guard has not run for 3 minutes. splunkd runs it as a scripted input of the app tenx_route: check that Splunk runs, that the input is not disabled, and the lines with rfs.sh in /opt/splunk/var/log/splunk/splunkd.log. The route is $now."; exit 1
         fi
         if [ $now = on ] && ! engine_runs; then
+          not_restarted && exit 1
           echo "The add-on does not run, so new event files wait on the disk. The lines with tenx_pipe in /opt/splunk/var/log/splunk/splunkd.log give the reason. The route is on."; exit 1
         fi
         echo "The route is $now. $(free) MB free, and the guard turns it off below $floor MB."; [ $now = on ] ;;
@@ -352,7 +374,7 @@ These steps restart the heavy forwarder once in the install, and once in the rem
         done
         echo "The add-on has read every file and sent every event." ;;
       clean) has_files || exit 0
-        [ -r "$positions" ] || { echo "Cannot read $positions, so no file counts as read."; exit 1; }
+        [ -n "$(positions)" ] || { echo "Cannot read $stanzas/*/positions, so no file counts as read."; exit 1; }
         list 1 -mmin "+$2" | while IFS= read -r f; do rm -f -- "$f"; done ;;
       *) echo "Usage: $0 guard | on | off | state | unread | wait | clean <minutes>"; exit 2 ;;
     esac
@@ -384,9 +406,9 @@ These steps restart the heavy forwarder once in the install, and once in the rem
 
     The script changes the lookup file `tenx_route.csv`, which the route of the next step reads. So `rfs.sh on` and `rfs.sh off` turn the route on and off with no restart.
 
-    The guard acts below 2048 MB free. Turning the route off takes up to 30 seconds, and half of the 2048 MB over 30 seconds is 34 MB of event files a second. For a faster source, raise `floor` in `rfs.sh`.
+    The guard acts 2048 MB before the disk is full, or before it reaches Splunk's `minFreeSpace` where the event files share the disk of Splunk's indexes. `rfs.sh on` and `rfs.sh state` print the free space at which it acts on this host.
 
-    On the disk of Splunk's indexes the guard adds Splunk's `minFreeSpace` to that, so that it acts before Splunk pauses indexing there.
+    Turning the route off takes up to 30 seconds, and half of the 2048 MB over 30 seconds is 34 MB of event files a second. For a faster source, raise `floor` in `rfs.sh`.
 
     The guard reads the free space of the disk that holds `/opt/splunk/var/tenx_rfs`, also where `/opt/splunk` is on the same disk.
 
@@ -394,7 +416,7 @@ These steps restart the heavy forwarder once in the install, and once in the rem
 
     Files the add-on has not read stay on the disk. In an indexer outage the add-on stops reading at `buffer_limit`.
 
-    For each further stanza, add a copy of the script under another name, with the stanza's name in place of `files` in the `positions=` line. Make the copy executable, and add a `clean` stanza that runs it to the `inputs.conf` of `tenx_route`.
+    One copy of `rfs.sh` covers every stanza of the add-on.
 
 ??? tenx-step-config "Step 3: Route the events to files"
 
@@ -402,13 +424,9 @@ These steps restart the heavy forwarder once in the install, and once in the rem
 
     The route is for a sourcetype with no ingest actions ruleset or destination of its own.
 
-    Write `tenx_route.csv` first and keep it in place: Splunk drops the events of the sourcetype when the rule in `transforms.conf` cannot read it. Create its folder:
+    Write `tenx_route.csv` first and keep it in place: Splunk drops the events of the sourcetype when the rule in `transforms.conf` cannot read it.
 
-    ```bash
-    mkdir -p /opt/splunk/etc/apps/tenx_route/lookups
-    ```
-
-    Then create these files in this order. This example takes the sourcetype `XmlWinEventLog` in the index `<index>`:
+    Create these files in this order. This example takes the sourcetype `XmlWinEventLog` in the index `<index>`:
 
     ```csv title="/opt/splunk/etc/apps/tenx_route/lookups/tenx_route.csv"
     route,state
@@ -640,6 +658,8 @@ That route takes events with the sourcetypes `XmlWinEventLog` and `WinEventLog`,
 ## Restarts and outages
 
 The add-on keeps its read positions, and the events that wait for the forwarder, in `$SPLUNK_HOME/var/lib/splunk/modinputs/tenx_pipe`. Do not delete this folder while the add-on is in use.
+
+Before the add-on is removed, let it send the events that wait there. Lines that have rotated out of the log are not sent again.
 
 - **Restart:** the add-on goes on from its saved positions. No line is lost, and lines being sent at that moment can arrive twice.
 - **Restart while the indexer is unreachable:** no line is lost, and some of the last lines can arrive twice.

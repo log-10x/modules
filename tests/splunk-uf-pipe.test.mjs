@@ -955,6 +955,7 @@ test('once no sourcetype is routed the waiting events are sent and their folder 
   assert.ok(!existsSync(join(f.ckpt, 'routed')), q.err());
   assert.deepEqual([...new Set([...p.numbers(), ...q.numbers()])].sort((x, y) => x - y), run(1, written));
   await q.stop();
+  assert.ok(!existsSync(f.ckpt), 'the folder of the input is left');
   f.close();
 });
 

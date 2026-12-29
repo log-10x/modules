@@ -539,4 +539,6 @@ if [ -n "$DOWN" ]; then
 	STOP=1
 fi
 stop_engines $PORTS
+# With no source there is no state to keep.
+[ -n "$SOURCES" ] || { rm -f "$CKPT/.lock" "$CKPT/$LOCK" "$CKPT/.run"; rmdir "$CKPT"; }
 [ -n "$STOP" ]

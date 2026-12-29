@@ -31,9 +31,9 @@ function input(ckpt, stanzas) {
 
 const TEMPLATES = { index: 'tenx_dml', disabled: '0' };
 
-function generate(stanzas, ckpt = mkdtempSync(join(tmpdir(), 'tenx-pipe-'))) {
+function generate(stanzas, { routed = '', port = '', left = '' } = {}, ckpt = mkdtempSync(join(tmpdir(), 'tenx-pipe-'))) {
   const out = mkdtempSync(join(tmpdir(), 'tenx-conf-'));
-  const r = spawnSync('awk', ['-v', 'home=/opt/ta', '-v', 'arch=x86_64', '-v', 'splunk=/opt/splunk', '-v', `out=${out}`, '-f', join(bin, 'tenx_pipe.awk')],
+  const r = spawnSync('awk', ['-v', 'home=/opt/ta', '-v', 'arch=x86_64', '-v', `routed=${routed}`, '-v', `port=${port}`, '-v', `left=${left}`, '-v', `out=${out}`, '-f', join(bin, 'tenx_pipe.awk')],
     { input: input(ckpt, stanzas), encoding: 'utf8' });
   const sources = Object.fromEntries(readdirSync(out).filter((name) => name !== '.shell').map((name) =>
     [name, Object.fromEntries(readFileSync(join(out, name), 'utf8').split('\n').filter(Boolean)
@@ -59,17 +59,28 @@ test('the settings of the engine follow the stanzas', () => {
   });
 });
 
-test('format = rfs reads the files of an ingest actions file destination from their start', () => {
-  const r = generate({ templates: TEMPLATES, a: { format: 'rfs' } });
+test('the stanza routed takes a port while a props.conf routes a sourcetype', () => {
+  const stanzas = { templates: TEMPLATES, routed: { disabled: '0' } };
+  const r = generate(stanzas, { routed: 1, port: '9710' });
   assert.equal(r.code, 0, r.stderr);
-  assert.equal(r.settings.format, 'rfs');
-  assert.equal(r.settings.start, 'head');
-  assert.equal(r.settings.path, '/opt/splunk/var/tenx_rfs/year=*/month=*/day=*/sourcetype=*/*.ndjson');
-  const own = generate({ templates: TEMPLATES, a: { format: 'rfs', path: '/data/rfs/*.ndjson', start: 'end' } });
-  assert.equal(own.settings.path, '/data/rfs/*.ndjson');
-  assert.equal(own.settings.start, 'end');
-  assert.equal(generate({ templates: TEMPLATES, a: { format: 'rfs', event_start: '^x' } }).code, 1);
-  assert.equal(generate({ templates: TEMPLATES, a: { format: 'json', path: '/var/log/a.log' } }).code, 1);
+  assert.deepEqual(r.settings, {
+    format: 'rfs', port: '9710', stanza: 'tenx_pipe://routed', host: 'app1',
+    templates_stanza: 'tenx_pipe://templates', templates_host: 'app1', templates_index: 'tenx_dml',
+    spool: join(r.ckpt, 'routed', 'spool'), limit: String(1024 ** 3),
+  });
+  assert.match(r.shell, /^KIND_1=port$/m);
+  assert.match(r.shell, /^READ_1=0$/m);
+  assert.match(generate(stanzas, { left: 1 }).shell, /^KIND_1=left$/m);
+  const none = generate(stanzas);
+  assert.equal(none.code, 0, none.stderr);
+  assert.deepEqual(none.sources, {});
+  assert.match(none.shell, /^SOURCES=''$/m);
+  for (const wrong of [{ routed: 1, port: '' }, { routed: 1, port: '1 2' }]) {
+    const w = generate(stanzas, wrong);
+    assert.equal(w.code, 1);
+    assert.match(w.stderr, /remote\.s3\.endpoint/);
+  }
+  assert.equal(generate({ templates: TEMPLATES, routed: { path: '/var/log/a.log' } }, { routed: 1, port: '9710' }).code, 1);
 });
 
 test('settings a stanza leaves out take their defaults', () => {
@@ -349,7 +360,7 @@ echo "<event stanza=\\"a\\"><data>$n $pad</data></event>" >> "$d/spool/events"; 
       if (existsSync(file)) writeFileSync(file, readFileSync(file, 'utf8').replace(/^\S+/, 'earlier'));
     }
   };
-  return { ckpt, logs, spool, held, numbered, start, drop, log, earlier, port, reconnect: dial, close: () => { drop(); server.close(); } };
+  return { home, ckpt, logs, spool, held, numbered, start, drop, log, earlier, port, reconnect: dial, close: () => { drop(); server.close(); } };
 }
 const run = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
 
@@ -733,7 +744,11 @@ test('a block splunkd was reading as it shut down is sent again', { skip: !linux
   const q = await f.start(4000, {}, QUIET);
   await q.stop();
   f.close();
-  assert.deepEqual(q.numbers(), run(1, 200));
+  // The pipe can take the whole first block before the shutdown. That block then counts as sent.
+  const sent = p.numbers(), again = q.numbers();
+  assert.deepEqual(sent, run(1, sent.length));
+  assert.deepEqual(again, run(again[0], 200));
+  assert.ok(sent.length >= again[0], `${sent.length} events before the shutdown, then from ${again[0]}`);
 });
 
 const lockFiles = (ckpt) => readdirSync(ckpt).filter((name) => name.includes('pid:['));
@@ -903,6 +918,51 @@ test('events pass without an indexer only when splunkd.log shows that none is se
   }
 });
 
+// The answers of splunk btool, with a sourcetype routed to `port`, or with none when it is 0.
+function btool(home, port) {
+  mkdirSync(join(home, 'bin'), { recursive: true });
+  writeFileSync(join(home, 'bin', 'splunk'), `#!/bin/sh
+case "$*" in
+"btool props list") echo "[app:one]"; echo "TRANSFORMS-x = other_tenx_compact"; ${port ? 'echo "TRANSFORMS-zzz_tenx = first, tenx_compact"' : ':'} ;;
+"btool outputs list rfs:tenx") echo "[rfs:tenx]"; echo "remote.s3.endpoint = http://127.0.0.1:${port}" ;;
+esac
+`);
+  chmodSync(join(home, 'bin', 'splunk'), 0o755);
+}
+const OFF = { path: '/var/log/a.log', disabled: '1' };
+
+test('with no source the input waits and starts no engine', { skip: !linux }, async () => {
+  const f = await forwarder();
+  btool(f.home, 0);
+  const p = await f.start(2000, {}, undefined, OFF, { routed: { disabled: '0' } });
+  assert.equal(p.child.exitCode, null);
+  assert.match(p.err(), /no props\.conf names the rule tenx_compact/);
+  assert.ok(!existsSync(join(f.ckpt, 'routed')));
+  await p.stop();
+  f.close();
+});
+
+test('once no sourcetype is routed the waiting events are sent and their folder goes', { skip: !linux }, async () => {
+  const f = await forwarder();
+  const routed = { routed: { disabled: '0' } };
+  btool(f.home, 9710);
+  const p = await f.start(3000, { replay: '1' }, undefined, OFF, routed);
+  assert.match(readFileSync(join(f.ckpt, 'routed', 'engine.conf'), 'utf8'), /^port=9710$/m);
+  f.drop();
+  await wait(2000);
+  await p.stop();
+  const written = Number(readFileSync(join(f.ckpt, 'routed', 'n'), 'utf8'));
+  btool(f.home, 0);
+  await f.reconnect();
+  const q = await f.start(0, { replay: '1' }, undefined, OFF, routed);
+  for (let i = 0; i < 150 && existsSync(join(f.ckpt, 'routed')); i++) await wait(100);
+  assert.ok(!existsSync(join(f.ckpt, 'routed')), q.err());
+  assert.deepEqual([...new Set([...p.numbers(), ...q.numbers()])].sort((x, y) => x - y), run(1, written));
+  await q.stop();
+  assert.ok(!existsSync(f.ckpt), 'the folder of the input is left');
+  f.close();
+});
+
 test('build-addon.sh names the archive by version and host, and fails when a file cannot be read', () => {
   const dir = mkdtempSync(join(tmpdir(), 'tenx-build-'));
   const source = join(here, '..', 'pipelines', 'run', 'modules', 'input', 'forwarder', 'splunkUF', 'addon');
@@ -1036,30 +1096,38 @@ test('the engine waits at the limit of the spool and goes on, each line once', e
   e.check();
 });
 
-test('the engine puts the values of a file destination line beside its compact event', engineTest, async () => {
+test('the engine takes the events splunkd sends to its port and puts their values beside the compact events', engineTest, async () => {
   const f = await forwarder();
-  const dir = join(f.ckpt, 'rfs', 'year=2026', 'month=12', 'day=25', 'sourcetype=app:one');
-  mkdirSync(dir, { recursive: true });
+  const free = createServer();
+  await new Promise((resolve) => free.listen(0, '127.0.0.1', resolve));
+  const { port } = free.address();
+  await new Promise((resolve) => free.close(resolve));
+  btool(f.home, port);
   const record = (n) => ({
     time: 1798170000 + n + 0.25, event: `2026-12-24 10:00:00 INFO order service accepted request seq=${1000000 + n} from client`,
     host: `web${n % 3}`, source: `/var/log/app${n % 2}.log`, sourcetype: 'app:one', index: `idx${n % 2}`,
   });
-  const lines = (from, to) => run(from, to).map((n) => JSON.stringify(record(n)) + '\n').join('');
-  const file = join(dir, 'events_1.ndjson');
-  writeFileSync(file, lines(1, 100));
-  const p = await f.start(0, ENGINE, null,
-    { format: 'rfs', path: join(f.ckpt, 'rfs/year=*/month=*/day=*/sourcetype=*/*.ndjson') });
-  const events = () => p.out().split('</event>\n').filter((e) => e.includes('stanza="tenx_pipe://a"'));
-  for (let i = 0; i < 600 && events().length < 100; i++) await wait(100);
-  appendFileSync(file, lines(101, 150));
-  writeFileSync(join(dir, 'events_2.ndjson'), lines(151, 200));
+  const put = (from, to) => fetch(`http://127.0.0.1:${port}/tenx/events/${from}.ndjson`,
+    { method: 'PUT', body: run(from, to).map((n) => JSON.stringify(record(n)) + '\n').join('') }).then((r) => r.status, () => 0);
+  const send = async (from, to) => { while (await put(from, to) !== 200) await wait(200); };
+  const p = await f.start(0, ENGINE, null, OFF, { routed: { disabled: '0' } });
+  await send(1, 100);
+  assert.equal(await put(1, 100), 200);
+  const engine = readdirSync('/proc').find((n) => /^\d+$/.test(n) && existsSync(`/proc/${n}/cmdline`) &&
+    readFileSync(`/proc/${n}/cmdline`, 'utf8').includes(`splunkUFSettings\0${join(f.ckpt, 'routed')}/`));
+  process.kill(Number(engine), 'SIGKILL');
+  await wait(200);
+  assert.equal(await put(101, 150), 0);
+  await send(101, 150);
+  await send(151, 200);
+  const events = () => p.out().split('</event>\n').filter((e) => e.includes('stanza="tenx_pipe://routed"'));
   for (let i = 0; i < 100 && events().length < 200; i++) await wait(100);
   await wait(2000);
   await p.stop();
   f.close();
   const unesc = (s) => s.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&quot;', '"').replaceAll('&amp;', '&');
   const seen = events().map((e) => {
-    assert.match(e, /<source>\/opt\/tenx\/compact\/events\/a<\/source>/);
+    assert.match(e, /<source>tenx_pipe:\/\/routed<\/source>/);
     const back = JSON.parse(unesc(/<data>([^]*)<\/data>/.exec(e)[1]));
     const n = Number(/\b(1\d{6})\b/.exec(back.event)[1]) - 1000000;
     const { event, ...values } = record(n);
@@ -1169,28 +1237,6 @@ test('the fields of a profile are in the event, a named one as Name=value', engi
     assert.ok(event.includes('|C:\\Windows\\System32\\cmd.exe '), event);
     assert.ok(event.includes(`|${1000001 + i}`), event);
   });
-});
-
-test('a cut record of a file destination is an event with the sourcetype unknown', engineTest, async () => {
-  const f = await forwarder();
-  const file = join(f.ckpt, 'events_1.ndjson');
-  const whole = (n) => JSON.stringify({
-    time: 1798170000.5, event: `2026-12-24 10:00:00 INFO request seq=${1000000 + n}`,
-    host: 'web1', source: '/var/log/app.log', sourcetype: 'app:one', index: 'main',
-  });
-  writeFileSync(file, `{"time":1798170000,"event":"cut 1000001${whole(2)}\n${whole(3)}\n{"time":1798170000,"event":"cut 1000004\n`);
-  const p = await f.start(0, ENGINE, null, { format: 'rfs', path: file });
-  const events = () => p.out().split('</event>\n').filter((e) => e.includes('stanza="tenx_pipe://a"'));
-  for (let i = 0; i < 600 && events().length < 4; i++) await wait(100);
-  await wait(2000);
-  await p.stop();
-  f.close();
-  const back = events().map((e) => JSON.parse(/<data>([^]*)<\/data>/.exec(e)[1]
-    .replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&quot;', '"').replaceAll('&amp;', '&')));
-  const seen = back.map((r) => [Number(/\b(100000\d)\b/.exec(r.event)[1]) - 1000000, r.sourcetype, r.source]);
-  assert.deepEqual(seen.sort((x, y) => x[0] - y[0]), [
-    [1, 'unknown', file], [2, 'app:one', '/var/log/app.log'], [3, 'app:one', '/var/log/app.log'], [4, 'unknown', file],
-  ], p.err());
 });
 
 test('two stanzas with settings of their own go on through a restart and the end of one engine, each event once', engineTest, async () => {

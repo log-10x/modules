@@ -1,7 +1,8 @@
 # 🔟❎ 'run' Splunk Universal Forwarder input + output streams
 #
-# Follows the log files of one source stanza of the add-on TA-tenx-pipe and
-# writes each processed event to the add-on's spool, from which the forwarder
+# Follows the log files of one source stanza of the add-on TA-tenx-pipe, or
+# takes the events a heavy forwarder sends to a local port, and writes each
+# processed event to the add-on's spool, from which the forwarder
 # takes it.
 
 tenx: run
@@ -27,7 +28,8 @@ input:
   - type: stream
     name: splunkUF
 
-    # Follows files through rotation and keeps their positions
+    # Follows files through rotation and keeps their positions, or listens on the
+    # port of the settings
     path: com.log10x.eng.pipeline.forwarder.splunk.StanzaInputStream
 
     extractors:

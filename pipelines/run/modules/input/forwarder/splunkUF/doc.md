@@ -123,7 +123,7 @@ The setup restarts the Universal Forwarder once, and a second time where the for
     | `index` | The index for the compact events | The forwarder's default index |
     | `host` | The host of each event | The forwarder's host name |
     | `start` | Where the first start reads existing files: `end` or `head` | `end` |
-    | `read_limit` | The most bytes read from the files in a second, such as `20M`. `0` sets no limit | `2M` |
+    | `read_limit` | The most bytes the engine reads in a second, such as `20M`. `0` sets no limit | `2M`. In `[tenx_pipe://routed]`, the heavy forwarder's stanza, `0` |
     | `event_start` | A Java regular expression found in the first line of each event. Other lines join the event before them | Each line is an event |
     | `fields` | The source's [field profile](https://doc.log10x.com/run/transform/fields/), such as `sysmon` | None |
 

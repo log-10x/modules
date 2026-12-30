@@ -32,7 +32,7 @@ graph LR
 ## Requirements
 
 - Linux on x86_64. For Windows hosts, see [Windows hosts](#file-relay).
-- Splunk Universal Forwarder 10.4.3, or a [heavy forwarder](#receiver-beside-a-heavy-forwarder) of the same version.
+- Splunk Universal Forwarder 10, or a [heavy forwarder](#receiver-beside-a-heavy-forwarder) on Splunk 10.
 - The user the forwarder runs as can read the log files and search their folders.
 - The forwarder runs as a user other than root.
 - For each source stanza, memory for its engine, whose heap can grow to 1 GB.
@@ -197,8 +197,6 @@ The destination `http://127.0.0.1:9710` and the rule `tenx_compact` are in the a
     A restart of Splunk loses the events still in its memory: those that reached it in its last seconds, or all that wait while the engine is down.
 
     An engine stopped in the middle of a batch gets the whole batch again, so some events can arrive twice.
-
-The route has been run on Splunk 10.4.3 and on no other version.
 
 ??? tenx-deploy "Step 1: Install the add-on"
 

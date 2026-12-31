@@ -53,7 +53,7 @@ The package has both license texts: `LICENSE` for the add-on's files (MIT) and
 >
 > - Linux x86_64, with Universal Forwarder 10 or a heavy forwarder on Splunk 10.
 > - The forwarder runs as a user other than root, who can read the log files and search their folders.
-> - One engine for each source block, or one in all on a heavy forwarder.
+> - One engine for each source block, or for each rule in use on a heavy forwarder.
 > - For each engine, up to 1 GB of heap and, by default, 1 GB of disk for waiting events.
 > - The [Log10x App](https://doc.log10x.com/apps/receiver/compact/splunk/) on the search heads.
 > - The app also where Universal Forwarder events are parsed, and on a heavy forwarder that uses a field profile.
@@ -95,7 +95,17 @@ The package has both license texts: `LICENSE` for the add-on's files (MIT) and
 >    TRANSFORMS-zzz_tenx = tenx_compact
 >    ```
 >
-> A heavy forwarder takes one field profile, and with it three files go in before the restart: the profile, the parsing lines in the Log10x App, and a route by source in place of the lines in step 2. The [docs page](https://doc.log10x.com/run/input/forwarder/splunkUF/#heavy-forwarder) gives all three.
+> Windows Security events in XML and Sysmon events each have a rule with their own field profile. For these, name the source and its rule in place of the lines in step 2:
+>
+> ```
+> [source::XmlWinEventLog:Security]
+> TRANSFORMS-zzz_tenx = tenx_compact_windows_security_xml
+>
+> [source::XmlWinEventLog:Microsoft-Windows-Sysmon/Operational]
+> TRANSFORMS-zzz_tenx = tenx_compact_sysmon
+> ```
+>
+> The [docs page](https://doc.log10x.com/run/input/forwarder/splunkUF/#heavy-forwarder) gives the parsing lines these rules need in the Log10x App, and the setup of any other profile.
 >
 > The sourcetype must have no ingest actions ruleset of its own. Where another add-on renames the sourcetype, use the name from before the change.
 >
@@ -147,7 +157,8 @@ The package has both license texts: `LICENSE` for the add-on's files (MIT) and
 > **Removing the add-on**
 >
 > - **Universal Forwarder.** Let the add-on send the events that wait on its disk, then remove its folder and restart the forwarder.
-> - **Heavy forwarder.** Delete the two lines of each sourcetype or source and restart Splunk. Delete the folder once `$SPLUNK_HOME/var/lib/splunk/modinputs/tenx_pipe/routed` is gone.
+> - **Heavy forwarder.** Delete the two lines of each sourcetype or source and restart Splunk.
+> - **The add-on's folder on a heavy forwarder.** Delete it once `$SPLUNK_HOME/var/lib/splunk/modinputs/tenx_pipe` has no folder whose name begins with `routed`.
 > - **Events already indexed.** They stay readable with the Log10x App alone.
 >
 > **Price**
@@ -168,7 +179,7 @@ The package has both license texts: `LICENSE` for the add-on's files (MIT) and
 > - **The input does not start.** The folder `TA-tenx-pipe` must have the folders `engine` and `linux_x86_64`. The source folder on GitHub does not have them.
 > - **Nothing changes after a push from a deployment server.** Set `restartSplunkd = true` for the add-on in `serverclass.conf`.
 > - **`tx` returns an event in its shorter form.** The app loads new shared text every five minutes.
-> - **Port 9710 is taken on a heavy forwarder.** Set `remote.s3.endpoint = http://127.0.0.1:<port>` under `[rfs:tenx]` in the add-on's `local/outputs.conf`, and restart Splunk.
+> - **A port is taken.** `splunkd.log` names the port. Set another in `remote.s3.endpoint` of the rule's own `[rfs:...]` stanza, as the [docs page](https://doc.log10x.com/run/input/forwarder/splunkUF/#heavy-forwarder) shows.
 
 **Categories**: DevOps; IT Operations; Security, Fraud & Compliance
 
@@ -202,7 +213,7 @@ Repository name: `log-10x/modules`. Repository URL: https://github.com/log-10x/m
 The file to upload is an asset of the engine release:
 
 ```sh
-VERSION=1.1.191
+VERSION=1.1.192
 curl -fLO "https://github.com/log-10x/pipeline-releases/releases/download/$VERSION/TA-tenx-pipe-$VERSION-linux-x86_64.tar.gz"
 shasum -a 256 "TA-tenx-pipe-$VERSION-linux-x86_64.tar.gz"
 ```

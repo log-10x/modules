@@ -37,6 +37,7 @@ graph LR
 - The forwarder runs as a user other than root.
 - For each source stanza, memory for its engine, whose heap can grow to 1 GB.
 - For each source stanza, disk space for events that wait for the forwarder, up to 1 GB by default.
+- On a heavy forwarder, the same memory and disk space for each [rule](#receiver-beside-a-heavy-forwarder) in use.
 
 ## Setup
 
@@ -125,7 +126,7 @@ The setup restarts the Universal Forwarder once, and a second time where the for
     | `start` | Where the first start reads existing files: `end` or `head` | `end` |
     | `read_limit` | The most bytes the engine reads in a second, such as `20M`. `0` sets no limit | `2M`. In `[tenx_pipe://routed]`, the heavy forwarder's stanza, `0` |
     | `event_start` | A Java regular expression found in the first line of each event. Other lines join the event before them | Each line is an event |
-    | `fields` | The name of the source's field profile, explained below this table | None |
+    | `fields` | The name of the source's field profile, explained below this table. In `[tenx_pipe://routed]`, the profile of the rule `tenx_compact` only | None |
 
     A [field profile](https://doc.log10x.com/run/transform/fields/#profiles) is a ready-made list of the fields to keep readable in one kind of log, such as `EventCode` in Windows Security events. The engine writes those fields into each compact event, and the Log10x App gives them their names at search time.
 
@@ -161,7 +162,7 @@ The setup restarts the Universal Forwarder once, and a second time where the for
 
     | Name | Meaning | Default |
     |------|---------|---------|
-    | `buffer_limit` | The most disk space the waiting events of each source stanza can take, at least `32M` | `1G` |
+    | `buffer_limit` | The most disk space the waiting events of each source stanza, or of each rule on a heavy forwarder, can take, at least `32M` | `1G` |
     | `replay` | Seconds of events to send again after a hard kill, or a restart while no indexer is connected | `5` |
     | `engine` | A folder with an engine: the executable `tenx`, `config`, `modules` and `symbols` | The add-on's own engine |
 
@@ -216,9 +217,24 @@ The setup restarts the Universal Forwarder once, and a second time where the for
 
 ## Heavy forwarder
 
-The add-on also runs on a heavy forwarder. Splunk's S3 output sends the events of the chosen sourcetypes to the add-on's engine on the same host, and the add-on hands the compact events back to Splunk. Each event keeps its time, host, source and index.
+The add-on also runs on a heavy forwarder. Splunk's S3 output sends the chosen events to the add-on on the same host, and the add-on hands the compact events back to Splunk. Each event keeps its time, host, source and index.
 
-The destination `http://127.0.0.1:9710` and the rule `tenx_compact` are in the add-on's own settings. Where port 9710 is taken, set another in `remote.s3.endpoint` under `[rfs:tenx]` in the add-on's `local/outputs.conf`.
+Lines in `props.conf` choose the events and name one of the add-on's rules for them:
+
+| Rule | Field profile | Port | Destination stanza |
+|------|---------|---------|---------|
+| `tenx_compact` | None, or the one set in `fields` | 9710 | `[rfs:tenx]` |
+| `tenx_compact_sysmon` | `sysmon` | 9711 | `[rfs:tenx_sysmon]` |
+| `tenx_compact_windows_security_xml` | `windows-security-xml` | 9712 | `[rfs:tenx_windows_security_xml]` |
+
+Each rule that a `props.conf` names has an engine of its own, which takes events on the rule's port of `127.0.0.1`. The other rules have no engine and open no port.
+
+Where a port is taken, set another in the add-on's `local/outputs.conf`, under the rule's destination stanza, and restart Splunk:
+
+```ini title="$SPLUNK_HOME/etc/apps/TA-tenx-pipe/local/outputs.conf"
+[rfs:tenx_sysmon]
+remote.s3.endpoint = http://127.0.0.1:<port>
+```
 
 !!! note "Delivery"
 
@@ -249,36 +265,39 @@ The destination `http://127.0.0.1:9710` and the rule `tenx_compact` are in the a
 
     === "With a field profile"
 
-        A heavy forwarder takes one profile. Create these three files on it, all before Splunk is restarted:
+        This example compacts Windows Security and Sysmon events, each with its own profile. Create both files on the heavy forwarder.
 
-        1. Name the profile:
-
-            ```ini title="$SPLUNK_HOME/etc/apps/TA-tenx-pipe/local/inputs.conf"
-            [tenx_pipe://routed]
-            fields = windows-security-xml
-            ```
-
-        2. Index the compact events under their original sourcetype. Without these lines, field searches on that sourcetype do not find them:
+        1. Index the compact events under their original sourcetype. Without these lines, field searches on that sourcetype do not find them:
 
             ```ini title="$SPLUNK_HOME/etc/apps/tenx-for-splunk/local/props.conf"
             [tenx_encoded]
             TRANSFORMS-tenx_type = tenx-original-sourcetype
             ```
 
-        3. Route only the events the profile is for:
+        2. Give each source the rule of its profile:
 
             ```ini title="$SPLUNK_HOME/etc/apps/TA-tenx-pipe/local/props.conf"
             [source::XmlWinEventLog:Security]
-            TRANSFORMS-zzz_tenx = tenx_compact
+            TRANSFORMS-zzz_tenx = tenx_compact_windows_security_xml
+
+            [source::XmlWinEventLog:Microsoft-Windows-Sysmon/Operational]
+            TRANSFORMS-zzz_tenx = tenx_compact_sysmon
             ```
 
-        Windows Security and Sysmon events share the sourcetype `XmlWinEventLog`, so the last file names the source. The other channels, Sysmon included, go to the indexers raw, and searches on them need no `tx`.
+        The two share the sourcetype `XmlWinEventLog`, so the stanzas name the source. To compact only one of them, add only its stanza.
 
-        Events of another kind sent through a profile lose some of their named fields, and the engine handles them slowly.
+        For a profile without a rule of its own, such as `fortigate`, name the rule `tenx_compact` in `props.conf`, and set the profile:
 
-        To compact both Security and Sysmon on one heavy forwarder, use the other tab and none of these three files.
+        ```ini title="$SPLUNK_HOME/etc/apps/TA-tenx-pipe/local/inputs.conf"
+        [tenx_pipe://routed]
+        fields = fortigate
+        ```
+
+        That profile then applies to all events with the rule `tenx_compact`.
 
     Do this on the first heavy forwarder the events pass through, and only for sourcetypes with no ingest actions ruleset of their own. If an add-on renames the sourcetype, use the name from before the change.
+
+    Restart Splunk after any later change to these files.
 
 ??? tenx-run "Step 3: Restart Splunk and check"
 
@@ -290,7 +309,9 @@ The destination `http://127.0.0.1:9710` and the rule `tenx_compact` are in the a
 
     The compact events come back as their original text. If none arrive, the lines with `tenx_pipe` in `$SPLUNK_HOME/var/log/splunk/splunkd.log` give the reason, such as a taken port.
 
-    Without a profile, searches, alerts and dashboards on the sourcetype need the app's [`tx` macro](https://doc.log10x.com/apps/receiver/compact/splunk/#step-6-search) before it. With a profile, searches that read only its fields run as typed, and a search for words of the original text still needs `tx`:
+    Without a profile, searches, alerts and dashboards on the sourcetype need the app's [`tx` macro](https://doc.log10x.com/apps/receiver/compact/splunk/#step-6-search) before it.
+
+    With a profile, searches that read only its fields run as typed, on Windows Security and Sysmon events included. A search for words of the original text still needs `tx`:
 
     ```spl
     index=<index> `tx` sourcetype=XmlWinEventLog "connection refused"
@@ -300,9 +321,11 @@ The destination `http://127.0.0.1:9710` and the rule `tenx_compact` are in the a
 
 ??? tenx-delete "Remove the add-on"
 
-    Delete the two lines of each sourcetype or source in the add-on's `local/props.conf`, and restart Splunk as in step 3. New events then go to the indexers raw.
+    Delete the lines that name the add-on's rules from its `local/props.conf`, and restart Splunk as in step 3. New events then go to the indexers raw.
 
-    The add-on's folder can be deleted once its waiting events are sent, which is when the add-on has deleted `$SPLUNK_HOME/var/lib/splunk/modinputs/tenx_pipe/routed`.
+    The add-on's folder can be deleted once its waiting events are sent. That is when no folder whose name begins with `routed` is left in `$SPLUNK_HOME/var/lib/splunk/modinputs/tenx_pipe`.
+
+    The `[tenx_encoded]` lines act only on compact events. Leave them until the add-on's folder is deleted.
 
 <a id="file-relay"></a>
 
@@ -310,7 +333,7 @@ The destination `http://127.0.0.1:9710` and the rule `tenx_compact` are in the a
 
 The add-on runs on Linux only. For Windows events, run it on a Linux [heavy forwarder](#receiver-beside-a-heavy-forwarder) that receives them.
 
-That route takes events with the sourcetypes `XmlWinEventLog` and `WinEventLog`, and an event of several lines stays one event. Choose them in step 2 of that section.
+That route takes events with the sourcetypes `XmlWinEventLog` and `WinEventLog`, and an event of several lines stays one event. Step 2 of that section compacts Windows Security and Sysmon, each with its field profile.
 
 ## Restarts and outages
 
@@ -329,7 +352,9 @@ Before the add-on is removed, let it send the events that wait there. Lines that
 ## Limits
 
 - Each source stanza runs its own engine, with a heap of up to 1 GB. A stanza can match many files.
-- On a heavy forwarder, one engine takes all the routed events.
+- On a heavy forwarder, each rule in use runs its own engine, with a heap of up to 1 GB and its own waiting events.
+- Splunk takes at most [eight S3 destinations](https://help.splunk.com/en/splunk-enterprise/forward-and-process-data/ingest-actions/create-an-s3-destination), and the add-on defines three of them.
+- The name of a source stanza may not begin with `routed_`.
 - Fields that other rules on the heavy forwarder add at index time, with `WRITE_META`, are not on the compact events.
 - On a heavy forwarder, the engine takes events only from the user Splunk runs as.
 - While the engine on a heavy forwarder is down, another user logged in to the same server could take the port.

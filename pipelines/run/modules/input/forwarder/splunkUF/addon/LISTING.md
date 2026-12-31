@@ -32,11 +32,9 @@ The app name must match `[ui] label` in `default/app.conf` exactly.
 >
 > On one Splunk Enterprise 10.4.3 node, license_usage.log counted 48% of raw bytes for Windows Security XML (95.4% of test events were event 4663), 53% for classic Windows Security, 56% for Kubernetes application logs and 63% for Sysmon. That count includes everything needed to rebuild events.
 >
-> No event is left out to save volume, though a restart or crash can lose or repeat some. The docs page covers each case: https://doc.log10x.com/run/input/forwarder/splunkUF/
->
 > On Linux x86_64 with Splunk 10, the add-on takes log files on a Universal Forwarder or sourcetypes on a heavy forwarder. Windows hosts send events to a Linux heavy forwarder running the add-on. Splunk starts the add-on without Docker, Java, a second forwarder or root.
 >
-> The Log10x App is required on the search heads, and usually where events are parsed. Its search macro rebuilds the original text. Use is free for up to 10 hosts, including those behind a heavy forwarder.
+> The Log10x App is required on the search heads, and usually where events are parsed. Its search macro rebuilds the original text. The add-on is free on up to 10 nodes.
 
 **Short description**
 
@@ -46,7 +44,7 @@ The app name must match `[ui] label` in `default/app.conf` exactly.
 
 > **What the add-on does**
 >
-> The add-on rewrites the events of chosen log files or sourcetypes in a shorter form. The text that events of one kind share goes to an index of its own, and the Log10x App rebuilds the original events from the two.
+> The add-on rewrites the events of chosen log files or sourcetypes in a shorter form, called compact events. The text that events of one kind share goes to an index of its own, and the Log10x App rebuilds the original events from the two.
 >
 > **Requirements**
 >
@@ -145,7 +143,7 @@ The app name must match `[ui] label` in `default/app.conf` exactly.
 >
 > **Price**
 >
-> The add-on is free on up to 10 nodes with no license token, and priced per node above that. A node is a host whose logs it handles, including each host that sends to a heavy forwarder: https://www.log10x.com/pricing
+> The add-on is free on up to 10 nodes with no license token. Above that, the price is a tier set by node count. A node is a host whose logs it handles, and a central aggregator does not reduce the count: https://www.log10x.com/pricing
 >
 > Full setup, settings and limits: https://doc.log10x.com/run/input/forwarder/splunkUF/
 

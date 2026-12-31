@@ -125,7 +125,37 @@ The setup restarts the Universal Forwarder once, and a second time where the for
     | `start` | Where the first start reads existing files: `end` or `head` | `end` |
     | `read_limit` | The most bytes the engine reads in a second, such as `20M`. `0` sets no limit | `2M`. In `[tenx_pipe://routed]`, the heavy forwarder's stanza, `0` |
     | `event_start` | A Java regular expression found in the first line of each event. Other lines join the event before them | Each line is an event |
-    | `fields` | The source's [field profile](https://doc.log10x.com/run/transform/fields/), such as `sysmon` | None |
+    | `fields` | The name of the source's field profile, explained below this table | None |
+
+    A [field profile](https://doc.log10x.com/run/transform/fields/#profiles) is a ready-made list of the fields to keep readable in one kind of log, such as `EventCode` in Windows Security events. The engine writes those fields into each compact event, and the Log10x App gives them their names at search time.
+
+    Searches, data models and detections that read only those fields then run as they do on the raw events.
+
+    Without a profile, field searches need the app's `tx` macro, which turns compact events back into their original text, and data models do not read the events. A search for words of the original text needs `tx` with a profile too.
+
+    To use a profile, index the compact events under their original sourcetype. The `_meta` line of the stanza names it, and two lines apply it.
+
+    Add them where the events are parsed, on the indexers or on a heavy forwarder in front of them, and restart Splunk there:
+
+    ```ini title="$SPLUNK_HOME/etc/apps/tenx-for-splunk/local/props.conf"
+    [tenx_encoded]
+    TRANSFORMS-tenx_type = tenx-original-sourcetype
+    ```
+
+    For Splunk Cloud Platform, or to apply this to some sources only, see step 3 of the [app's setup](https://doc.log10x.com/apps/receiver/compact/splunk/#step-3-configure-the-app).
+
+    A stanza takes one profile, such as `fields = sysmon`:
+
+    | Value of `fields` | Logs it is for |
+    |------|---------|
+    | `windows-security-xml` | Windows Security events in XML |
+    | `windows-security-classic` | Windows Security events in classic text |
+    | `sysmon` | Sysmon events in XML |
+    | `fortigate` | FortiGate `key=value` logs |
+    | `stream-dns`, `stream-ip`, `stream-tcp` | Splunk Stream DNS, IP and TCP events in JSON |
+    | `kubernetes-json` | Kubernetes container logs as whole JSON records, with the pod's metadata inside |
+
+    For any other log, leave `fields` out.
 
     These settings go in `[tenx_pipe://templates]`:
 
@@ -200,7 +230,16 @@ The destination `http://127.0.0.1:9710` and the rule `tenx_compact` are in the a
 
 ??? tenx-deploy "Step 1: Install the add-on"
 
-    Create the indexes and install the Log10x App on the search heads, as in step 1 of the [setup](#setup). On the heavy forwarder, the app is needed only for a sourcetype with a [field profile](https://doc.log10x.com/run/transform/fields/).
+    Create the indexes and install the Log10x App on the search heads, as in step 1 of the [setup](#setup).
+
+    The app is needed on the heavy forwarder only with a field profile, which step 3 of the setup explains. The heavy forwarder parses the compact events, so the app and the two `[tenx_encoded]` lines go there.
+
+    Set the profile in the add-on's `local/inputs.conf`. It serves all the sourcetypes of step 2, so name only sourcetypes it is for. The stanza needs no `_meta` line, because the add-on records the original sourcetype itself:
+
+    ```ini title="$SPLUNK_HOME/etc/apps/TA-tenx-pipe/local/inputs.conf"
+    [tenx_pipe://routed]
+    fields = windows-security-xml
+    ```
 
     Install the add-on on the heavy forwarder as in step 2 of the setup, with `SPLUNK_HOME` set to Splunk's folder, such as `/opt/splunk`.
 

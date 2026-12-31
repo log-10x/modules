@@ -24,6 +24,9 @@ The app name must match `[ui] label` in `default/app.conf` exactly.
 | End-user license | Other: MIT License for the add-on, https://github.com/log-10x/modules/blob/main/LICENSE; Log10x Proprietary Software License for the engine in the package, https://github.com/log-10x/pipeline-releases/blob/main/LICENSE |
 | Export control | The package contains no encrypted code |
 
+The package has both license texts: `LICENSE` for the add-on's files (MIT) and
+`linux_x86_64/LICENSE-engine` for the engine.
+
 ## App description
 
 **Summary**
@@ -92,6 +95,8 @@ The app name must match `[ui] label` in `default/app.conf` exactly.
 >    TRANSFORMS-zzz_tenx = tenx_compact
 >    ```
 >
+> A heavy forwarder takes one field profile, and with it three files go in before the restart: the profile, the parsing lines in the Log10x App, and a route by source in place of the lines in step 2. The [docs page](https://doc.log10x.com/run/input/forwarder/splunkUF/#heavy-forwarder) gives all three.
+>
 > The sourcetype must have no ingest actions ruleset of its own. Where another add-on renames the sourcetype, use the name from before the change.
 >
 > Each event keeps its time, host, source and index. Windows hosts send their events to a Linux heavy forwarder, because the add-on runs on Linux only.
@@ -110,7 +115,10 @@ The app name must match `[ui] label` in `default/app.conf` exactly.
 > index=app_compact `tx` "connection refused"
 > ```
 >
-> On the heavy forwarder route, searches, alerts and dashboards on a chosen sourcetype need `tx` before the sourcetype. To include raw events, add `(index=<index> sourcetype::<sourcetype>)` to the app's `tenx-raw-events` macro.
+> - **Without a field profile,** searches, alerts and dashboards on the compact events need `tx`.
+> - **With a field profile,** searches that read only its fields run without `tx`. A search for words of the original text needs `tx`.
+>
+> On the heavy forwarder route, to include the raw events of a sourcetype in a `tx` search, add `(index=<index> sourcetype::<sourcetype>)` to the app's `tenx-raw-events` macro.
 >
 > Events with new shared text come back in the shorter form until the app loads that text, which it does every five minutes.
 >
@@ -123,14 +131,15 @@ The app name must match `[ui] label` in `default/app.conf` exactly.
 > - **Kubernetes application logs: 55.6%.** 197,430 lines of the OpenTelemetry demo.
 > - **Sysmon: 62.6%.** 2,963 events.
 >
-> A field profile names the fields each event of a source keeps readable. The `fields` setting of the source's block selects one, such as `fields = windows-security-xml`. On a heavy forwarder the setting goes under `[tenx_pipe://routed]` in the add-on's `local/inputs.conf`.
+> A field profile names the fields each event of a source keeps readable. On a Universal Forwarder, the `fields` setting of the source's block selects one, such as `fields = sysmon`. The [setup steps](https://doc.log10x.com/run/input/forwarder/splunkUF/#setup) give the parsing lines a profile also needs.
 >
 > With a profile, an event is sent at full size when its shorter form would be more than 0.7 of its size, or would not rebuild it exactly. FortiGate events are sent at full size.
 >
-> **Delivery**
+> **Delivery and limits**
 >
 > - **Universal Forwarder.** After a restart some lines can arrive twice. After a hard kill on a slow link some can be lost.
 > - **Heavy forwarder.** A restart of Splunk loses the events still in its memory, and some events can arrive twice.
+> - **Fields added on a heavy forwarder.** Fields that other rules there add at index time, with `WRITE_META`, are not on the compact events.
 > - **Index-time rules.** On a Universal Forwarder, masks and filters written for the original sourcetype do not apply to the shorter events.
 >
 > The docs page gives each case under [Heavy forwarder](https://doc.log10x.com/run/input/forwarder/splunkUF/#heavy-forwarder) and [Restarts and outages](https://doc.log10x.com/run/input/forwarder/splunkUF/#restarts-and-outages), and all [limits](https://doc.log10x.com/run/input/forwarder/splunkUF/#limits).
@@ -138,7 +147,7 @@ The app name must match `[ui] label` in `default/app.conf` exactly.
 > **Removing the add-on**
 >
 > - **Universal Forwarder.** Let the add-on send the events that wait on its disk, then remove its folder and restart the forwarder.
-> - **Heavy forwarder.** Delete the two lines of each sourcetype and restart Splunk. Delete the folder once `$SPLUNK_HOME/var/lib/splunk/modinputs/tenx_pipe/routed` is gone.
+> - **Heavy forwarder.** Delete the two lines of each sourcetype or source and restart Splunk. Delete the folder once `$SPLUNK_HOME/var/lib/splunk/modinputs/tenx_pipe/routed` is gone.
 > - **Events already indexed.** They stay readable with the Log10x App alone.
 >
 > **Price**
@@ -193,7 +202,7 @@ Repository name: `log-10x/modules`. Repository URL: https://github.com/log-10x/m
 The file to upload is an asset of the engine release:
 
 ```sh
-VERSION=1.1.190
+VERSION=1.1.191
 curl -fLO "https://github.com/log-10x/pipeline-releases/releases/download/$VERSION/TA-tenx-pipe-$VERSION-linux-x86_64.tar.gz"
 shasum -a 256 "TA-tenx-pipe-$VERSION-linux-x86_64.tar.gz"
 ```

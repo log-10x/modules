@@ -232,31 +232,57 @@ The destination `http://127.0.0.1:9710` and the rule `tenx_compact` are in the a
 
     Create the indexes and install the Log10x App on the search heads, as in step 1 of the [setup](#setup).
 
-    The app is needed on the heavy forwarder only with a field profile, which step 3 of the setup explains. The heavy forwarder parses the compact events, so the app and the two `[tenx_encoded]` lines go there.
-
-    Set the profile in the add-on's `local/inputs.conf`. It serves all the sourcetypes of step 2, so name only sourcetypes it is for. The stanza needs no `_meta` line, because the add-on records the original sourcetype itself:
-
-    ```ini title="$SPLUNK_HOME/etc/apps/TA-tenx-pipe/local/inputs.conf"
-    [tenx_pipe://routed]
-    fields = windows-security-xml
-    ```
-
     Install the add-on on the heavy forwarder as in step 2 of the setup, with `SPLUNK_HOME` set to Splunk's folder, such as `/opt/splunk`.
 
-??? tenx-step-config "Step 2: Name the sourcetypes"
+    To use a [field profile](https://doc.log10x.com/run/transform/fields/#profiles), which step 3 of the setup explains, install the Log10x App on the heavy forwarder too.
 
-    Add two lines for each sourcetype:
+??? tenx-step-config "Step 2: Choose the events to compact"
 
-    ```ini title="$SPLUNK_HOME/etc/apps/TA-tenx-pipe/local/props.conf"
-    [XmlWinEventLog]
-    TRANSFORMS-zzz_tenx = tenx_compact
-    ```
+    === "Without a field profile"
 
-    Do this on the first heavy forwarder the events pass through, for sourcetypes with no ingest actions ruleset of their own. If an add-on renames the sourcetype, use the name from before the change.
+        Add two lines for each sourcetype:
+
+        ```ini title="$SPLUNK_HOME/etc/apps/TA-tenx-pipe/local/props.conf"
+        [XmlWinEventLog]
+        TRANSFORMS-zzz_tenx = tenx_compact
+        ```
+
+    === "With a field profile"
+
+        A heavy forwarder takes one profile. Create these three files on it, all before Splunk is restarted:
+
+        1. Name the profile:
+
+            ```ini title="$SPLUNK_HOME/etc/apps/TA-tenx-pipe/local/inputs.conf"
+            [tenx_pipe://routed]
+            fields = windows-security-xml
+            ```
+
+        2. Index the compact events under their original sourcetype. Without these lines, field searches on that sourcetype do not find them:
+
+            ```ini title="$SPLUNK_HOME/etc/apps/tenx-for-splunk/local/props.conf"
+            [tenx_encoded]
+            TRANSFORMS-tenx_type = tenx-original-sourcetype
+            ```
+
+        3. Route only the events the profile is for:
+
+            ```ini title="$SPLUNK_HOME/etc/apps/TA-tenx-pipe/local/props.conf"
+            [source::XmlWinEventLog:Security]
+            TRANSFORMS-zzz_tenx = tenx_compact
+            ```
+
+        Windows Security and Sysmon events share the sourcetype `XmlWinEventLog`, so the last file names the source. The other channels, Sysmon included, go to the indexers raw, and searches on them need no `tx`.
+
+        Events of another kind sent through a profile lose some of their named fields, and the engine handles them slowly.
+
+        To compact both Security and Sysmon on one heavy forwarder, use the other tab and none of these three files.
+
+    Do this on the first heavy forwarder the events pass through, and only for sourcetypes with no ingest actions ruleset of their own. If an add-on renames the sourcetype, use the name from before the change.
 
 ??? tenx-run "Step 3: Restart Splunk and check"
 
-    Restart Splunk with the lines in step 4 of the setup. Then search for new events of the sourcetype:
+    Restart Splunk with the commands in step 4 of the setup. Then search for new compact events:
 
     ```spl
     index=<index> tenx_sourcetype=XmlWinEventLog `tx`
@@ -264,17 +290,17 @@ The destination `http://127.0.0.1:9710` and the rule `tenx_compact` are in the a
 
     The compact events come back as their original text. If none arrive, the lines with `tenx_pipe` in `$SPLUNK_HOME/var/log/splunk/splunkd.log` give the reason, such as a taken port.
 
-    Searches, alerts and dashboards on the sourcetype need the app's [`tx` macro](https://doc.log10x.com/apps/receiver/compact/splunk/#step-6-search) before it:
+    Without a profile, searches, alerts and dashboards on the sourcetype need the app's [`tx` macro](https://doc.log10x.com/apps/receiver/compact/splunk/#step-6-search) before it. With a profile, searches that read only its fields run as typed, and a search for words of the original text still needs `tx`:
 
     ```spl
     index=<index> `tx` sourcetype=XmlWinEventLog "connection refused"
     ```
 
-    To get the raw events from this search too, add `(index=<index> sourcetype::XmlWinEventLog)` to the app's `tenx-raw-events` macro.
+    To get the raw events of the sourcetype from this search too, add `(index=<index> sourcetype::XmlWinEventLog)` to the app's `tenx-raw-events` macro.
 
 ??? tenx-delete "Remove the add-on"
 
-    Delete the two lines of each sourcetype, and restart Splunk as in step 3. New events then go to the indexers raw.
+    Delete the two lines of each sourcetype or source in the add-on's `local/props.conf`, and restart Splunk as in step 3. New events then go to the indexers raw.
 
     The add-on's folder can be deleted once its waiting events are sent, which is when the add-on has deleted `$SPLUNK_HOME/var/lib/splunk/modinputs/tenx_pipe/routed`.
 
@@ -284,7 +310,7 @@ The destination `http://127.0.0.1:9710` and the rule `tenx_compact` are in the a
 
 The add-on runs on Linux only. For Windows events, run it on a Linux [heavy forwarder](#receiver-beside-a-heavy-forwarder) that receives them.
 
-That route takes events with the sourcetypes `XmlWinEventLog` and `WinEventLog`, and an event of several lines stays one event. Name each of them in step 2 of that section.
+That route takes events with the sourcetypes `XmlWinEventLog` and `WinEventLog`, and an event of several lines stays one event. Choose them in step 2 of that section.
 
 ## Restarts and outages
 
@@ -303,7 +329,8 @@ Before the add-on is removed, let it send the events that wait there. Lines that
 ## Limits
 
 - Each source stanza runs its own engine, with a heap of up to 1 GB. A stanza can match many files.
-- On a heavy forwarder, one engine takes the events of all the named sourcetypes.
+- On a heavy forwarder, one engine takes all the routed events.
+- Fields that other rules on the heavy forwarder add at index time, with `WRITE_META`, are not on the compact events.
 - On a heavy forwarder, the engine takes events only from the user Splunk runs as.
 - While the engine on a heavy forwarder is down, another user logged in to the same server could take the port.
 - Splunk also writes many lines a second to `splunkd.log` while that engine is down.

@@ -2,15 +2,22 @@
 * A source stanza: the files to tail, compact and index. Each source stanza
   runs an engine of its own. The stanza named "templates" takes the template
   records and holds the settings of the engines.
-* The stanza named "routed" is for a heavy forwarder. It takes the events of each
-  sourcetype to which a props.conf gives the rule tenx_compact:
+* The stanza named "routed" is for a heavy forwarder. It takes the events to
+  which a props.conf gives the rule tenx_compact, by sourcetype, source or host:
 *   [<sourcetype>]
 *   TRANSFORMS-zzz_tenx = tenx_compact
-* Splunk sends them to its engine on port 9710 of this host. To use another
-  port, set remote.s3.endpoint of [rfs:tenx] in the add-on's local/outputs.conf.
-  Each event keeps its time, host, source and index, and its sourcetype becomes
-  the indexed field tenx_sourcetype. Its engine runs only while a sourcetype has
-  the rule.
+* The rule tenx_compact_sysmon does the same with the field profile sysmon, and
+  tenx_compact_windows_security_xml with windows-security-xml. The setting
+  "fields" of this stanza is the profile of the rule tenx_compact.
+* Each rule that a props.conf names has an engine of its own, on a port of this
+  host: 9710 for tenx_compact, 9711 for tenx_compact_sysmon and 9712 for
+  tenx_compact_windows_security_xml. To use another port, set
+  remote.s3.endpoint of the rule's stanza, [rfs:tenx], [rfs:tenx_sysmon] or
+  [rfs:tenx_windows_security_xml], in the add-on's local/outputs.conf.
+* Splunk takes eight S3 destinations at most, and these are three of them.
+* Each event keeps its time, host, source and index, and its sourcetype becomes
+  the indexed field tenx_sourcetype.
+* A name that begins with "routed_" is not taken for a source stanza.
 * A stanza with an invalid setting is skipped, with an error in splunkd.log.
 
 path = <string>

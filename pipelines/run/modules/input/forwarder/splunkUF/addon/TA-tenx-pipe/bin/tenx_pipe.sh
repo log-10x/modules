@@ -287,11 +287,12 @@ save_run() {
 DEATHSIG=
 setpriv --help 2>/dev/null | grep -q pdeathsig && DEATHSIG="setpriv --pdeathsig KILL"
 # The engine also looks for its configuration in its working folder, so that is one only this
-# input writes.
+# input writes. Its temporary files go there too, and each start begins with none.
 start_engine() {
 	uptime; SINCE=$NOW
 	cd "$DIR" || return
-	TENX_LOG_PATH="$DIR/log/" $DEATHSIG "$TENX" -Xmx1g \
+	rm -r tmp 2>/dev/null; mkdir tmp
+	TENX_LOG_PATH="$DIR/log/" $DEATHSIG "$TENX" -Xmx1g -Djava.io.tmpdir="$DIR/tmp" \
 		@run/input/forwarder/splunkUF @apps/receiver receiverOptimize true groupJoinLines false \
 		varMaxRecurIndexes 0 timestampZone UTC timestampMaxPerObject 1 forwarderInputBytesLimit "$READ" \
 		${FIELDS:+"@run/fields/$FIELDS.yaml"} splunkUFSettings "$DIR/engine.conf" >/dev/null 4>&- &
@@ -508,7 +509,7 @@ splunkd_runs() {
 # A signal ends the pause at once.
 pause() { sleep 0.5 >/dev/null 4>&- & wait $!; }
 while [ -z "$STOP" ] && splunkd_runs; do
-	gate
+	[ -z "$SOURCES" ] || gate
 	more=
 	for s in $SOURCES; do
 		use "$s"

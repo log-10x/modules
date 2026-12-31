@@ -31,9 +31,9 @@ function input(ckpt, stanzas) {
 
 const TEMPLATES = { index: 'tenx_dml', disabled: '0' };
 
-function generate(stanzas, { routed = '', port = '', left = '' } = {}, ckpt = mkdtempSync(join(tmpdir(), 'tenx-pipe-'))) {
+function generate(stanzas, { routes = '', ports = '', left = '' } = {}, ckpt = mkdtempSync(join(tmpdir(), 'tenx-pipe-'))) {
   const out = mkdtempSync(join(tmpdir(), 'tenx-conf-'));
-  const r = spawnSync('awk', ['-v', 'home=/opt/ta', '-v', 'arch=x86_64', '-v', `routed=${routed}`, '-v', `port=${port}`, '-v', `left=${left}`, '-v', `out=${out}`, '-f', join(bin, 'tenx_pipe.awk')],
+  const r = spawnSync('awk', ['-v', 'home=/opt/ta', '-v', 'arch=x86_64', '-v', `routes=${routes}`, '-v', `ports=${ports}`, '-v', `left=${left}`, '-v', `out=${out}`, '-f', join(bin, 'tenx_pipe.awk')],
     { input: input(ckpt, stanzas), encoding: 'utf8' });
   const sources = Object.fromEntries(readdirSync(out).filter((name) => name !== '.shell').map((name) =>
     [name, Object.fromEntries(readFileSync(join(out, name), 'utf8').split('\n').filter(Boolean)
@@ -59,28 +59,55 @@ test('the settings of the engine follow the stanzas', () => {
   });
 });
 
-test('the stanza routed takes a port while a props.conf routes a sourcetype', () => {
+test('each rule a props.conf names has an engine with its own port and field profile', () => {
   const stanzas = { templates: TEMPLATES, routed: { disabled: '0' } };
-  const r = generate(stanzas, { routed: 1, port: '9710' });
+  const ports = 'routed 9710 routed_sysmon 9711 routed_windows_security_xml 9712';
+  const r = generate(stanzas, { routes: 'routed', ports });
   assert.equal(r.code, 0, r.stderr);
-  assert.deepEqual(r.settings, {
+  assert.deepEqual(r.sources, { routed: {
     format: 'rfs', port: '9710', stanza: 'tenx_pipe://routed', host: 'app1',
     templates_stanza: 'tenx_pipe://templates', templates_host: 'app1', templates_index: 'tenx_dml',
     spool: join(r.ckpt, 'routed', 'spool'), limit: String(1024 ** 3),
-  });
+  } });
   assert.match(r.shell, /^KIND_1=port$/m);
+  assert.match(r.shell, /^FIELDS_1=''$/m);
   assert.match(r.shell, /^READ_1=0$/m);
-  assert.match(generate(stanzas, { left: 1 }).shell, /^KIND_1=left$/m);
+  const two = generate(stanzas, { routes: 'routed_windows_security_xml routed_sysmon', ports, left: 'routed routed_sysmon' });
+  assert.equal(two.code, 0, two.stderr);
+  assert.match(two.shell, /^FIELDS_1='windows-security-xml'$/m);
+  assert.match(two.shell, /^FIELDS_2='sysmon'$/m);
+  assert.match(two.shell, /^NAME_3='routed'\nKIND_3=left$/m);
+  assert.match(two.shell, /^SOURCES=' 1 2 3'$/m);
+  assert.equal(two.sources.routed_windows_security_xml.port, '9712');
+  assert.equal(two.sources.routed_sysmon.port, '9711');
+  assert.equal(two.sources.routed_sysmon.stanza, 'tenx_pipe://routed');
+  assert.equal(two.sources.routed_sysmon.spool, join(two.ckpt, 'routed_sysmon', 'spool'));
+  assert.match(generate(stanzas, { left: 'routed_sysmon' }).shell, /^KIND_1=left$/m);
   const none = generate(stanzas);
   assert.equal(none.code, 0, none.stderr);
   assert.deepEqual(none.sources, {});
   assert.match(none.shell, /^SOURCES=''$/m);
-  for (const wrong of [{ routed: 1, port: '' }, { routed: 1, port: '1 2' }]) {
-    const w = generate(stanzas, wrong);
+  for (const wrong of ['', 'routed_sysmon', 'routed 9710 routed_sysmon routed_x 1']) {
+    const w = generate(stanzas, { routes: 'routed_sysmon', ports: wrong });
     assert.equal(w.code, 1);
-    assert.match(w.stderr, /remote\.s3\.endpoint/);
+    assert.match(w.stderr, /remote\.s3\.endpoint of \[rfs:tenx_sysmon\]/);
   }
-  assert.equal(generate({ templates: TEMPLATES, routed: { path: '/var/log/a.log' } }, { routed: 1, port: '9710' }).code, 1);
+  const named = generate({ templates: TEMPLATES, routed: { fields: 'fortigate' } }, { routes: 'routed routed_sysmon', ports }).shell;
+  assert.match(named, /^FIELDS_1='fortigate'$/m);
+  assert.match(named, /^FIELDS_2='sysmon'$/m);
+  assert.equal(generate({ templates: TEMPLATES, routed: { path: '/var/log/a.log' } }, { routes: 'routed', ports }).code, 1);
+  assert.equal(generate({ templates: TEMPLATES, routed_a: { path: '/var/log/a.log' } }).code, 1);
+});
+
+test('each rule has a destination with a path and a port of its own', () => {
+  const conf = (name) => readFileSync(join(bin, '..', 'default', name), 'utf8');
+  const sent = [...conf('transforms.conf').matchAll(/^\[tenx_compact(\w*)\]\nINGEST_EVAL = .*"rfs:tenx(\w*)"/gm)];
+  const taken = [...conf('outputs.conf').matchAll(/^\[rfs:tenx(\w*)\]\n[^[]*?^remote\.s3\.endpoint = http:\/\/127\.0\.0\.1:(\d+)$/gm)];
+  assert.equal(sent.length, 3);
+  assert.equal(new Set(conf('outputs.conf').match(/^path = .*$/gm)).size, 3);
+  for (const [, rule, destination] of sent) assert.equal(rule, destination);
+  assert.deepEqual(taken.map((m) => m[1]), sent.map((m) => m[1]));
+  assert.deepEqual(taken.map((m) => Number(m[2])), run(9710, 9712));
 });
 
 test('settings a stanza leaves out take their defaults', () => {
@@ -918,13 +945,13 @@ test('events pass without an indexer only when splunkd.log shows that none is se
   }
 });
 
-// The answers of splunk btool, with a sourcetype routed to `port`, or with none when it is 0.
-function btool(home, port) {
+// The answers of splunk btool, with the rules `rules` named in props.conf, the first one's port being `port`.
+function btool(home, port, rules = ['tenx_compact']) {
   mkdirSync(join(home, 'bin'), { recursive: true });
   writeFileSync(join(home, 'bin', 'splunk'), `#!/bin/sh
 case "$*" in
-"btool props list") echo "[app:one]"; echo "TRANSFORMS-x = other_tenx_compact"; ${port ? 'echo "TRANSFORMS-zzz_tenx = first, tenx_compact"' : ':'} ;;
-"btool outputs list rfs:tenx") echo "[rfs:tenx]"; echo "remote.s3.endpoint = http://127.0.0.1:${port}" ;;
+"btool props list") echo "[app:one]"; echo "TRANSFORMS-x = other_tenx_compact"; ${port ? rules.map((rule) => `echo "TRANSFORMS-zzz_tenx = first, ${rule}"`).join('; ') : ':'} ;;
+"btool outputs list rfs:tenx") ${rules.map((rule, i) => `echo "[rfs:${rule.replace('_compact', '')}]"; echo "remote.s3.endpoint = http://127.0.0.1:${port + i}"`).join('; ')} ;;
 esac
 `);
   chmodSync(join(home, 'bin', 'splunk'), 0o755);
@@ -936,7 +963,7 @@ test('with no source the input waits and starts no engine', { skip: !linux }, as
   btool(f.home, 0);
   const p = await f.start(2000, {}, undefined, OFF, { routed: { disabled: '0' } });
   assert.equal(p.child.exitCode, null);
-  assert.match(p.err(), /no props\.conf names the rule tenx_compact/);
+  assert.match(p.err(), /no props\.conf names a rule tenx_compact/);
   assert.ok(!existsSync(join(f.ckpt, 'routed')));
   await p.stop();
   f.close();
@@ -960,6 +987,25 @@ test('once no sourcetype is routed the waiting events are sent and their folder 
   assert.deepEqual([...new Set([...p.numbers(), ...q.numbers()])].sort((x, y) => x - y), run(1, written));
   await q.stop();
   assert.ok(!existsSync(f.ckpt), 'the folder of the input is left');
+  f.close();
+});
+
+test('two rules have an engine each, and one that is taken out goes alone', { skip: !linux }, async () => {
+  const f = await forwarder();
+  const routed = { routed: { disabled: '0' } };
+  const conf = (name) => readFileSync(join(f.ckpt, name, 'engine.conf'), 'utf8');
+  btool(f.home, 9718, ['tenx_compact_windows_security_xml', 'tenx_compact_sysmon']);
+  const p = await f.start(3000, { replay: '1' }, undefined, OFF, routed);
+  assert.match(conf('routed_windows_security_xml'), /^port=9718$/m);
+  assert.match(conf('routed_sysmon'), /^port=9719$/m);
+  assert.ok(!existsSync(join(f.ckpt, 'routed')));
+  await p.stop();
+  btool(f.home, 9718, ['tenx_compact_windows_security_xml']);
+  const q = await f.start(0, { replay: '1' }, undefined, OFF, routed);
+  for (let i = 0; i < 150 && existsSync(join(f.ckpt, 'routed_sysmon')); i++) await wait(100);
+  assert.ok(!existsSync(join(f.ckpt, 'routed_sysmon')), q.err());
+  assert.ok(existsSync(join(f.ckpt, 'routed_windows_security_xml')));
+  await q.stop();
   f.close();
 });
 

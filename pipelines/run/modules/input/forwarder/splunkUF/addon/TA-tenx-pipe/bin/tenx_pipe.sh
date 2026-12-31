@@ -112,18 +112,21 @@ CONF=$(mktemp -d) || die "cannot create a temporary folder"
 # drop_conf: removes the temporary folder, which holds only files
 drop_conf() { rm "$CONF/.shell" "$CONF/.input" "$CONF"/* 2>/dev/null; rmdir "$CONF"; }
 trap drop_conf EXIT
-# The sourcetypes to take are those a props.conf gives the rule tenx_compact. The port is that of the
-# destination the rule sends them to, so it is set in one place.
+# The events to take are those a props.conf gives a rule tenx_compact or tenx_compact_<profile>. Each
+# rule in use has an engine, whose state is in the folder routed or routed_<profile>. Its port is that
+# of the destination the rule sends to, [rfs:tenx] or [rfs:tenx_<profile>], so it is set in one place.
 btool() { "$SPLUNK/bin/splunk" btool "$@" 2>/dev/null; }
-ROUTED=; PORT=
-if btool props list | grep -qE '^(TRANSFORMS|RULESET)-[^=]*=(.*[ ,])?tenx_compact *(,|$)'; then
-	ROUTED=1
-	PORT=$(btool outputs list rfs:tenx | sed -n 's|^remote\.s3\.endpoint *= *http://127\.0\.0\.1:\([0-9]*\)/* *$|\1|p')
-fi
+ROUTES=$(btool props list | awk '/^(TRANSFORMS|RULESET)-[^=]*=/ {
+	sub(/^[^=]*=/, ""); n = split($0, r, /[ ,\t]+/)
+	for (i = 1; i <= n; i++) if (r[i] ~ /^tenx_compact(_[A-Za-z0-9_]+)?$/ && !seen[r[i]]++) print "routed" substr(r[i], 13)
+}')
+PORTS=
+[ -z "$ROUTES" ] || PORTS=$(btool outputs list rfs:tenx | sed -n \
+	-e 's|^\[rfs:tenx\(.*\)\] *$|routed\1|p' -e 's|^remote\.s3\.endpoint *= *http://127\.0\.0\.1:\([0-9]*\)/* *$|\1|p')
 cat > "$CONF/.input"
-LEFT=$(sed -n 's|.*<checkpoint_dir>\(.*\)</checkpoint_dir>.*|\1|p' "$CONF/.input")/routed
-[ -d "$LEFT" ] || LEFT=
-awk -v home="${BIN%/*}" -v arch="$(uname -m)" -v routed="$ROUTED" -v port="$PORT" -v left="${LEFT:+1}" \
+LEFT=$(sed -n 's|.*<checkpoint_dir>\(.*\)</checkpoint_dir>.*|\1|p' "$CONF/.input")
+LEFT=$(ls "$LEFT" 2>/dev/null | grep -xE 'routed(_[A-Za-z0-9_]+)?')
+awk -v home="${BIN%/*}" -v arch="$(uname -m)" -v routes="$(echo $ROUTES)" -v ports="$(echo $PORTS)" -v left="$(echo $LEFT)" \
 	-v out="$CONF" -f "$BIN/tenx_pipe.awk" "$CONF/.input" || exit 1
 COMPLETE=
 . "$CONF/.shell"
@@ -344,7 +347,7 @@ done
 save_run
 drop_conf
 trap - EXIT
-[ -n "$SOURCES" ] || echo "tenx_pipe: no stanza reads files and no props.conf names the rule tenx_compact, so no engine runs" >&2
+[ -n "$SOURCES" ] || echo "tenx_pipe: no stanza reads files and no props.conf names a rule tenx_compact, so no engine runs" >&2
 
 # As splunkd sends SIGTERM to its inputs it closes its outputs, and it drops what an input
 # writes from then on. It logs the shutdown first, so that line ends the copying. The script

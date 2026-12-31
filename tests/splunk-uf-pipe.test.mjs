@@ -971,6 +971,7 @@ test('build-addon.sh names the archive by version and host, and fails when a fil
   mkdirSync(join(dir, 'engine', 'config', 'data', 'templates'), { recursive: true });
   writeFileSync(join(dir, 'engine', 'config', 'data', 'templates', '.gitignore'), 'a\n');
   writeFileSync(join(dir, 'engine', 'symbols', 'a.10x.tar'), 'a\n');
+  writeFileSync(join(dir, 'engine', 'LICENSE'), 'a\n');
   const elf = Buffer.alloc(64);
   Buffer.from('7f454c46020101', 'hex').copy(elf);
   elf[16] = 2;
@@ -985,7 +986,7 @@ test('build-addon.sh names the archive by version and host, and fails when a fil
     assert.equal(r.status, 0, r.stderr);
     const archive = join(dir, name, `TA-tenx-pipe-${version}-linux-${name}.tar.gz`);
     const list = spawnSync('tar', ['-tzf', archive], { encoding: 'utf8' }).stdout.split('\n');
-    for (const f of ['bin/tenx_pipe.sh', `linux_${name}/bin/tenx`, 'engine/config/a.yaml', 'engine/symbols/a.10x.tar']) {
+    for (const f of ['bin/tenx_pipe.sh', `linux_${name}/bin/tenx`, 'LICENSE', `linux_${name}/LICENSE-engine`, 'engine/config/a.yaml', 'engine/symbols/a.10x.tar']) {
       assert.ok(list.includes(`TA-tenx-pipe/${f}`), f);
     }
     assert.ok(list.some((f) => /\/data\/templates\/./.test(f)), 'a folder is empty');

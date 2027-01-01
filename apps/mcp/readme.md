@@ -1,6 +1,5 @@
-## 1️⃣0️⃣❎ MCP test-drive app
+# MCP test-drive
 
-Stdin/stdout scaffold used by log10x\_validate for local pipeline-config test drives.
+Checks a Log10x configuration against sample log lines on the local machine. To install the MCP server itself, see [log10x-mcp](https://github.com/log-10x/log10x-mcp).
 
-To learn more see the MCP test-drive [app documentation](https://doc.log10x.com/apps/mcp "Stdin/stdout scaffold used by log10x_validate for local pipeline-config test drives").
-
+[Documentation](https://doc.log10x.com/apps/mcp/run/)

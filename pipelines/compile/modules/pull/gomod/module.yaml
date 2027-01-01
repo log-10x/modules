@@ -60,7 +60,7 @@ module:
       required: false
       defValue: 0
       doc: |
-        How many levels of dependencies to follow.
+        Deepest level of dependencies to follow. 0 follows only the direct dependencies.
 
         Levels:
         

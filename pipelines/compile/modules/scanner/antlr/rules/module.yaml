@@ -137,6 +137,7 @@ module:
         The function takes the name of the variable or property it is assigned to, otherwise `anonymous`.
 
         That name comes from the `antlrRuleSubRule` of the nearest enclosing `var_assign` rule.
+        Strings in the selected node itself are not collected.
 
     - names:
       - antlrRuleSkipNamedArgs

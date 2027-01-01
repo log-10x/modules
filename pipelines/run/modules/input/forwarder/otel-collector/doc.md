@@ -179,6 +179,11 @@ The [Log10x App](https://doc.log10x.com/apps/receiver/compact/splunk/), a Splunk
 
     Allow the `tenx_dml` index and the index of the compact events on the HEC token, then set up the Log10x App as its [setup page](https://doc.log10x.com/apps/receiver/compact/splunk/) shows.
 
+## Delivery
+
+- **Wrong token or index:** the Collector drops the events Splunk refuses for a wrong token or index.
+- **Large events:** an event larger than the `max_size` of the queue's batch is dropped with its request.
+
 ## What comes back
 
 Attributes, timestamps and the body return to the Collector with the same keys and values. The mode decides what the body holds:

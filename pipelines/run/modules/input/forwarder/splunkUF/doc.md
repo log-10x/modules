@@ -194,6 +194,8 @@ The setup restarts the Universal Forwarder once, and a second time where the for
 
     The events come back as their original text. An event that is still compact is waiting for its template, which the app loads every 5 minutes.
 
+    The forwarder's rate limit, `maxKBps = 256` by default, sets how long a large sample takes to arrive.
+
     If no event arrives, look for the add-on's messages on the forwarder:
 
     ```bash
@@ -339,11 +341,20 @@ Log files the add-on reads:
 - **Read positions and waiting events** are in `$SPLUNK_HOME/var/lib/splunk/modinputs/tenx_pipe`. Keep this folder while the add-on is in use.
 - **Removing the add-on:** do it after the waiting events are sent.
 
+After the add-on is removed and the `[monitor://...]` stanza of a log file is turned on again:
+
+- **Indexed twice:** the monitor resumes where it stopped and sends raw the lines written while the add-on ran. The second copy counts as ingest.
+- **Finding the copies:** search that time with `| tstats count where index=* NOT tenx_sourcetype=* source="<log file>"`. It misses lines whose timestamp Splunk cannot parse.
+- **Deleting the copies:** `| delete` removes them from search. They stay on disk, and the license usage of their indexing is not undone.
+
+`| delete` needs the `delete_by_keyword` capability, which Splunk grants through the `can_delete` role and not to admin.
+
 Events a heavy forwarder sends to the add-on:
 
 - **Engine down:** as with Splunk's own S3 output, Splunk keeps the events in its memory and sends them again. Meanwhile it writes many lines a second to `splunkd.log`.
 - **Engine stopped in the middle of a batch:** the whole batch is sent again, so some events can arrive twice.
 - **Restart of Splunk:** the events still in its memory are lost.
+- **Pause:** every source that passes through the heavy forwarder pauses during its restart.
 - **Port:** the engine takes events only from the user Splunk runs as. While the engine on a heavy forwarder is down, another user logged in to the same server could take the port.
 - **Destinations:** Splunk takes at most [eight S3 destinations](https://help.splunk.com/en/splunk-enterprise/forward-and-process-data/ingest-actions/create-an-s3-destination), and the add-on defines three of them.
 - **Index-time fields:** fields that other rules add with `WRITE_META` are not on the compact events.

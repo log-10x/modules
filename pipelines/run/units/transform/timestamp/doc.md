@@ -22,7 +22,7 @@ is encoded into the object's TenXTemplate. Later events of that template reuse t
 
 A time with no date takes the `yyyy-MM-dd` date written just before it on the line, as in FortiGate's `date=2026-11-13 time=01:59:25`. Up to 16 characters may separate them, with no digits and no word other than `time`.
 
-With no date on the line, it takes the day the line is read.
+With no date on the line, it takes the day the line is read, so the lines of an older file get that day.
 
 #### Times with no year
 

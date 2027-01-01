@@ -2,7 +2,7 @@
 icon: material/origin
 ---
 
-Gives every event a readable name, such as `Receive_ListRecommendations_for_product_ids`. Events from one log statement share it. The [Reporter](https://doc.log10x.com/apps/reporter/) reports cost by this name, and the [Receiver](https://doc.log10x.com/apps/receiver/) sets budgets by it.
+Gives every event a readable name, such as `Receive_ListRecommendations_for_product_ids`. Events from one log statement share it, unless a value is itself a known word. The [Reporter](https://doc.log10x.com/apps/reporter/) reports cost by this name, and the [Receiver](https://doc.log10x.com/apps/receiver/) sets budgets by it.
 
 For example, this line:
 
@@ -23,7 +23,7 @@ gets the name `Receive_ListRecommendations_for_product_ids`, whatever the produc
 | Origin | `recommendation_server.py:ListRecommendations` | [`symbolOriginField`](#symboloriginfield), off by default |
 | Skeleton | The message with `~` for each word of the name and `$` for each value | [`symbolSkeletonField`](#symbolskeletonfield), off by default |
 
-One log statement can produce several [templates](https://doc.log10x.com/run/template/). They share one name.
+One log statement can produce several [templates](https://doc.log10x.com/run/template/). They share one name, unless a value is itself a known word.
 
 <a id="message-extraction"></a>
 

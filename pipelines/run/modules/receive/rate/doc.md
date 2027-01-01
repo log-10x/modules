@@ -75,7 +75,7 @@ A mute row keeps a share of one pattern: `1` keeps every line, and `0` keeps onl
 - Each pattern keeps 5 sample lines in a window, up to 50 more per service above the total.
 - ERROR, CRITICAL and FATAL lines keep 50 per pattern in every window, released evenly through it, up to 500 more per service above the total.
 
-Keep `severityFloors` in the config. It sets the share of each other level kept at random above the cap.
+Keep `severityFloors` in the config; the engine does not start without it. It sets the share of each other level kept at random above the cap.
 
 ## Warmup
 
@@ -96,6 +96,8 @@ Log10x counts every event by pattern and container before and after the budget a
 `configGeneration.file` labels one metric with the version of the policy the engine loaded, so the MCP can confirm a change is live.
 
 ## Wiring
+
+Change these keys in the shipped `config.yaml` and keep the rest.
 
 ```yaml
 rateReceiver:

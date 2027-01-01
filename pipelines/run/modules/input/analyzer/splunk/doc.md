@@ -46,15 +46,6 @@ graph LR
         - Outbound HTTPS access to the Splunk management port (default: 8089)
         - For Splunk Cloud, add the host's IP to the allow list
 
-    ??? tenx-auth "Credentials"
-
-        Pass the credentials as environment variables:
-
-        ```yaml
-        username: $=TenXEnv.get("SPLUNK_USERNAME")
-        password: $=TenXEnv.get("SPLUNK_PASSWORD")
-        ```
-
 === ":material-wrench-outline: Troubleshooting"
 
     ??? tenx-troubleshoot "SSL Certificate Errors"
@@ -85,3 +76,32 @@ graph LR
 
         - **Error:** `429 Too Many Requests`
         - **Fix:** raise the polling interval with `queryInterval: $=parseDuration("10s")`.
+
+=== ":material-shield-lock-outline: Security"
+
+    ??? tenx-auth "Credential Management"
+
+        Never hardcode credentials in configuration files:
+
+        ```yaml
+        # Good - uses environment variables
+        username: $=TenXEnv.get("SPLUNK_USERNAME")
+        password: $=TenXEnv.get("SPLUNK_PASSWORD")
+
+        # Bad - hardcoded credentials
+        username: admin
+        password: secret123
+        ```
+
+    ??? tenx-keyfiles "SSL/TLS"
+
+        - Always use `protocol: https` (default)
+        - Only disable `verifySSL` in development environments
+        - For production with custom CAs, import certificates to Java truststore
+
+    ??? tenx-config "Network Security"
+
+        - Use VPN or private networking when possible
+        - Restrict Splunk API access to known IP ranges
+        - Consider using Splunk tokens instead of username/password where supported
+

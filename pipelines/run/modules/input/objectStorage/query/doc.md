@@ -11,6 +11,8 @@ This query finds the errors of `checkout` in the last hour:
 ```yaml title="config.yaml"
 query:
   - name: checkout-errors
+    readContainer: <bucket with the log files>
+    indexContainer: <bucket with the index>
     target: checkout
     from: now("-1h")
     to: now()

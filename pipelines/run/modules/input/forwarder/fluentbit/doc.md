@@ -35,6 +35,8 @@ graph LR
 
 Filters run once, before the event goes to Log10x. Returned events carry the prefix `tenx.` on their tag, such as `tenx.app.foo`.
 
+In the filters and the `forward` output, `Match` the source tags, such as `app.*`. A `*` also matches the returned events.
+
 ## Quickstart
 
 ??? tenx-run "Step 1: Run Log10x"

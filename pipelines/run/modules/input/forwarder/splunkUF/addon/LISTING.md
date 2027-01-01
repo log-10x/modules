@@ -33,13 +33,13 @@ The package has both license texts: `LICENSE` for the add-on's files (MIT) and
 >
 > In Splunk's own license_usage.log, Windows Security XML came to 48% of its raw bytes, classic Windows Security to 53%, Kubernetes application logs to 56% and Sysmon to 63%. The Windows XML test set was 95.4% event 4663, and the counts include everything needed to rebuild events.
 >
-> On Linux x86_64 with Splunk 10, the add-on takes log files on a Universal Forwarder or sourcetypes on a heavy forwarder. Windows hosts send events to a Linux heavy forwarder running the add-on. Splunk starts the add-on, and every setup step runs as the Splunk user.
+> On Linux x86_64 with Splunk 10, the add-on takes log files on a Universal Forwarder or sourcetypes on a heavy forwarder. Windows hosts send events to a Linux heavy forwarder running the add-on. Splunk starts the add-on without Docker, Java, a second forwarder or root.
 >
-> Install the Log10x App on the search heads and where Splunk parses the events. Its search macro returns the original text. The add-on is free on up to 10 nodes.
+> The Log10x App is required on the search heads, and usually where events are parsed. Its search macro rebuilds the original text. The add-on is free on up to 10 nodes.
 
 **Short description**
 
-> Makes Windows Security, Sysmon and Kubernetes application logs smaller on Splunk forwarders. The licence counts fewer bytes than for raw events, leaving room for more data. Install the add-on on Linux forwarders, and the Log10x App on search heads and where events are parsed.
+> Makes Windows Security, Sysmon and Kubernetes application logs smaller on Splunk forwarders. The licence counts fewer bytes than for raw events, leaving room for more data. Install the add-on on Linux forwarders, and the Log10x App on search heads and usually where events are parsed.
 
 **Details**
 

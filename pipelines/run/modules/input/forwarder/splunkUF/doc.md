@@ -130,7 +130,7 @@ The setup restarts the Universal Forwarder once, and a second time where the for
     A [field profile](https://doc.log10x.com/run/transform/fields/#profiles) is a ready-made list of the fields to keep readable in one kind of log, such as `EventCode` in Windows Security events.
 
     - With a profile, searches, data models and detections that read only its fields run as typed.
-    - For other fields, and for words of the original text, start the search with the app's `tx` macro.
+    - For other fields, and for words of the original text, use the app's `tx` macro.
     - Data models read events that have a profile.
 
     To use a profile, index the compact events under their original sourcetype, which the `_meta` line names. Add these lines where the events are parsed, on the indexers or on a heavy forwarder in front of them, and restart Splunk there:
@@ -302,7 +302,7 @@ remote.s3.endpoint = http://127.0.0.1:<port>
 
     The compact events come back as their original text. If none arrive, the lines with `tenx_pipe` in `$SPLUNK_HOME/var/log/splunk/splunkd.log` give the reason, such as a taken port.
 
-    Searches that read only a profile's fields run as typed. Start every other search, alert and dashboard on the sourcetype with the app's [`tx` macro](https://doc.log10x.com/apps/receiver/compact/splunk/#step-6-search):
+    Searches that read only a profile's fields run as typed. Every other search, alert and dashboard on the sourcetype uses the app's [`tx` macro](https://doc.log10x.com/apps/receiver/compact/splunk/#step-6-search):
 
     ```spl
     index=<index> `tx` sourcetype=XmlWinEventLog "connection refused"

@@ -46,11 +46,8 @@ module:
       category: g4 grammar
       required: false
       doc: |
-        provides an ANTLR grammar file that is used directly to
-        parse source files for the lang. This value takes precedence over a 'parserClass' value. 
-        This option enables the parsing of source files without requiring
-        a pre-compile step of the grammar into a .java for grammars that do not have language-specific extensions
-        If this value is not specified, 'antlrParserClass' must be set
+        ANTLR grammar file used to parse this language without compiling it first.
+        Takes precedence over `antlrParserClass`. One of the two is required.
 
     - names:
       - antlrLexerFile
@@ -68,16 +65,11 @@ module:
       category: compiled grammar
       required: false
       doc: |
-        provides the fully qualified name Java class name of the ANTLR-generated parser class that 
-        will be used to parse the token stream from the input source. This option applies in
-        cases where the ANTLR syntax requires additional Java code to parse
-        target sources such as custom parser, lexer, or token stream classes
+        Java class of the compiled ANTLR parser. Use it when the grammar needs extra Java code,
+        such as a custom lexer or token stream. Required when `antlrGrammarFile` is not set.
 
-        To learn more https://ocw.mit.edu/ans7870/6/6.005/s16/classes/18-parser-generators/
-        and https://www.baeldung.com/java-antlr#1-prepare-a-grammar-file
-        For an example implementation, see com.log10x.antlr.generated.cpp.CPP14Parser
-
-        If this value is not specified, 'antlrGrammarFile' must be set
+        To learn more see [parser generators](https://ocw.mit.edu/ans7870/6/6.005/s16/classes/18-parser-generators/)
+        and [preparing a grammar file](https://www.baeldung.com/java-antlr#1-prepare-a-grammar-file).
       
     - names:
       - antlrLexerClass
@@ -86,9 +78,7 @@ module:
       category: compiled grammar
       required: false
       doc: |
-        provides the fully qualified name Java class name of the ANTLR-generated lexer class that 
-        will be used to draw input symbols from a character stream.
-        For an example implementation, see com.log10x.antlr.generated.cpp.CPP14Lexer
+        Java class of the compiled ANTLR lexer, which reads input symbols from a character stream.
       
     - names:
       - antlrTokenStreamClass

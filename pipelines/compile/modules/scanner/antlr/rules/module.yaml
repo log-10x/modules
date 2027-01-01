@@ -47,7 +47,7 @@ module:
       required: true
       category: rule
       doc: |
-        sets the source context to assign any symbols collected using this 
+        sets the source context to assign any symbols collected using
         this selector. For possible values, see symbol [contexts](https://doc.log10x.com/run/transform/symbol/#contexts). 
       
     - names:
@@ -105,9 +105,8 @@ module:
         If the pattern is a match, `antlrRuleTag` is set as the current tag value for
         the current node or its children. 
    
-        Any children whose `ifTag` matches the current tag 
-        and `antlrRuleCapture` will capture their values based on their `antlrRuleCapture` is
-        set to 'allSymbolsIfMatchCond' or 'literalsIfMatchCond'.
+        Child nodes with a matching `antlrRuleIfTag` are captured when their `antlrRuleCapture` is
+        `allSymbolsIfMatchCond` or `literalsIfMatchCond`.
 
 
     - names:
@@ -117,7 +116,7 @@ module:
       required: false
       category: tag
       doc: |
-        specifies a string value to compare for the current node against the `tag` value set by its direct/indirect parent.
+        Tag value this rule requires, set by a direct or indirect parent of the node.
  
         If the current `tag` set by a parent node value is equal to the current node's 
         `antlrRuleIfTag` value, the `allSymbolsIfMatchCond` and `literalsIfMatchCond` 
@@ -134,9 +133,11 @@ module:
       required: false
       category: capture
       doc: |
-        sets whether nodes selected by this rule are functions with no name of their own, such as arrow functions and function expressions.
-        A selected node opens a scope when entered, named by the `antlrRuleSubRule` of the nearest enclosing `var_assign` rule
-        (the variable or property the function initializes), otherwise `anonymous`. The node's own leaves are not collected as symbols.
+        Marks the selected nodes as functions without a name, such as arrow functions.
+        The function takes the name of the variable or property it is assigned to, otherwise `anonymous`.
+
+        That name comes from the `antlrRuleSubRule` of the nearest enclosing `var_assign` rule.
+        Strings in the selected node itself are not collected.
 
     - names:
       - antlrRuleSkipNamedArgs

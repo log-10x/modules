@@ -64,9 +64,8 @@ unit:
       type: string
       required: false
       doc: |
-        specifies a a regex pattern a file on disk must match to be pushed to the target repo.
-        This option provides a mechanism for 'routing' output symbol files to different repositories
-        based on their file extension (e.g., `\.js\.json$`) or location within the output folder tree (e.g., `(^|/|\\)acme(/|\\|$`)
+        Only files that match this regex are pushed. Use it to send files to different repositories
+        by extension (e.g., `\.js\.json$`) or folder (e.g., `(^|/|\\)acme(/|\\|$)`).
 
 
 

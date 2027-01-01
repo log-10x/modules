@@ -32,8 +32,7 @@ unit:
       type: string
       required: false
       doc: |
-        sets the frequency to log debug information for pipeline units specified by 'monitorUnits' to 
-        log/time series backend.
+        How often to log and publish the counters of the units listed in [monitorUnits](https://doc.log10x.com/shared/monitor/#monitorunits).
       defValue: 1s
         
     - names:
@@ -52,7 +51,7 @@ unit:
       type: string
       required: false
       doc: |
-        defines a pattern to match against counters debug produced by units specified by [monitorUnits](https://doc.log10x.com/shared/monitor/#monitorunits). 
+        Regex that selects which counters of the [monitorUnits](https://doc.log10x.com/shared/monitor/#monitorunits) to publish as metrics.
         Each counter provides a name in the following format: `<unit name>_<key0...KeyN>` (e.g., input_events_0).
 
         The pipeline will emit counters matching the pattern, [tagging each counter](https://www.baeldung.com/micrometer#1-tags) 

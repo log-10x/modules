@@ -30,7 +30,7 @@ module:
       type: list
       required: false
       doc: |
-        identifies GitHub repositories to pull in the form of username/owner (e.g., opensearch-project/OpenSearch)
+        identifies GitHub repositories to pull in the form `owner/repository` (e.g., opensearch-project/OpenSearch)
 
     - names:
       - githubPullToken

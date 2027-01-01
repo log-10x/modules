@@ -60,15 +60,12 @@ module:
       required: false
       defValue: 0
       doc: |
-        Depth starts at 0 for the initial .mod file (direct deps), increments to 1 for first-level indirect deps, 
-        and 2 for second-level, stopping before a third level (depth 3).
+        Deepest level of dependencies to follow. 0 follows only the direct dependencies.
 
-        Depth Limit (2):
+        Levels:
         
         - Level 0: Direct dependencies in your .mod file.
         - Level 1: Dependencies of those direct modules.
         - Level 2: Dependencies of level 1 modules.
-        
-        Stops at level 3, covering two levels of indirect dependencies. For most Go projects, this captures the bulk of relevant GitHub repos without exploding runtime.
         
         Example: If yourApp → golang.org/x/tools → github.com/golang/go, depth 2 gets both, but stops before fetching go’s deps.

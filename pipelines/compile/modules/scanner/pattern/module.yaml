@@ -39,7 +39,7 @@ module:
       required: false
       doc: |
         defines a regex pattern applied to each line within a target file where each matching region will be extracted as symbol value.
-        NOTE: Take into consideration performance implications of the input expression to avoid long processing time and/or errors. 
+        Use a simple expression; it runs on every line of each matching file.
 
     - names:
       - patternExtractQuotes
@@ -48,8 +48,8 @@ module:
       required: true
       doc: |
         defines whether to extract single and double quoted values from input lines, taking into consideration 
-        escaping and improperly closed quotations. This options provides am efficient method for extracting
-        string constants from input files without relying on regex backtracking. To learn more see [pseudo code] (https://gist.github.com/talwgx/d31133f6278bb8b640baf050f78047d5).
+        escaping and improperly closed quotations. This option provides an efficient method for extracting
+        string constants from input files without relying on regex backtracking.
 
     - names:
       - patternMatchContext
@@ -57,16 +57,16 @@ module:
       type: string
       required: false
       doc: |
-        sets the source context to assign any symbols collected using this 
+        sets the source context to assign any symbols collected using
         this pattern selector. For possible values, see symbol [contexts](https://doc.log10x.com/run/transform/symbol/#contexts). 
 
-        If a target input line contains matches for [patternLineFilter](https://doc.log10x.com/compile/scanner/pattern/#patternlinefilter) AND this value is set to [method](https://doc.log10x.com/run/transform/symbol/#method)
-        AND the matching line contains values specified as [logmethods](https://doc.log10x.com/compile/scanner/logMethods/#logmethods) or
-        [logstreams](https://doc.log10x.com/compile/scanner/logMethods/#logstreams) outside of match bounds then the context will be set as [log](https://doc.log10x.com/run/transform/symbol/#log).
+        Set to [method](https://doc.log10x.com/run/transform/symbol/#method) to mark a match as [log](https://doc.log10x.com/run/transform/symbol/#log)
+        when the same line also contains one of the [logMethods](https://doc.log10x.com/compile/scanner/logMethods/#logmethods) or
+        [logStreams](https://doc.log10x.com/compile/scanner/logMethods/#logstreams) outside the match.
 
         For example, for the following input line, a pattern scanner set to `method` that extracts quoted strings
-        will assigned the extracted value's context as `log` given the presence of the `Console` value which
-        is defined as logging stream identifier.
+        assigns the extracted value's context as `log` given the presence of the `Console` value which
+        is defined as a logging stream.
 
         ``` cs
         Console.WriteLine("Accounting \"service started");

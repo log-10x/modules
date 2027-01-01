@@ -109,10 +109,8 @@ module:
       required: false
       category: text
       doc: |
-        controls whether tokens contain numeric chars (e.g., 0-9)
-        are accepted as symbol tokens. As alphanumeric combinations tend to have
-        high cardinality (e.g., GUID, trace_id), it is not generally advised 
-        to add them to symbol units unless specifically known to be 'constant' / low cardinality values 
+        Controls whether words that contain digits are kept as symbols.
+        Enable this only for sources whose alphanumeric words are constant, rather than identifiers such as a GUID or trace ID.
       
     - names:
       - textMinLength
@@ -155,11 +153,10 @@ module:
       required: false
       category: text
       doc: |
-        sets the type of the symbol entries this parser writes: 'text' (the default) or 'enum'.
-        A linked library knows at run time only the words of the types its link step lists
-        in [wordTypes](https://doc.log10x.com/compile/link/#symbolwordtypes), which leaves
-        'text' out. Set 'enum' for words that must be template text at run time, such as the
-        field names and fixed values of a log format.
+        Type of the symbols this parser writes: `text` (default) or `enum`.
+
+        Use `enum` for words that must be template text at run time, such as field names.
+        The shipped [wordTypes](https://doc.log10x.com/compile/link/#symbolwordtypes) of the link step leave `text` out.
 
     - names:
       - textLogFields
@@ -168,14 +165,18 @@ module:
       required: false
       category: logs
       doc: |
-        reads each line of a file as a log event. The parser writes the names of the event's
-        fields: JSON keys, XML element and attribute names (and the value of a 'Name' attribute,
-        which names the element's text), key=value keys, 'Label: value' lines and the columns
-        of a CSV header row. Of the values, it writes only the words of fields that took at most
-        'textMaxValues' distinct values over at least 'textMinEvents' events, so names and fixed
-        values such as actions and event types are kept and per-event values such as users,
-        addresses and identifiers are not. Words of a line with no fields are written when they
-        appear on at least 'textMinEvents' lines.
+        Reads each line as a log event and writes its field names. Field names are read from:
+
+        - JSON keys
+        - XML element and attribute names, and the value of a `Name` attribute
+        - `key=value` keys and `Label: value` lines
+        - the columns of a CSV header row
+
+        Values are written for fields that repeat a small set of values, such as actions and event types:
+        at most `textMaxValues` distinct values over at least `textMinEvents` events.
+        Values such as users and addresses are left out.
+
+        In a line with no fields, a word is written when it appears on at least `textMinEvents` lines.
 
     - names:
       - textMaxValues

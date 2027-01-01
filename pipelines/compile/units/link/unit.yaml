@@ -50,10 +50,10 @@ unit:
       type: list
       required: false
       doc: | 
-        filter symbol values to write to [outputSymbolLibraryFile](https://doc.log10x.com/compile/link/#outputsymbollibraryfile) based on their [context](https://doc.log10x.com/run/transform/symbol/#contexts). 
-        This option reduces the size of the output symbol library file by omitting symbol types not required at run time. 
-        For possible values, see: [contexts](https://doc.log10x.com/run/transform/symbol/#contexts).
-        The default leaves out `exec`, so a library compiled with it holds no strings from binaries; the default library that ships with the engine includes them. Add `exec` to keep them.
+        Symbol types to write to [outputSymbolLibraryFile](https://doc.log10x.com/compile/link/#outputsymbollibraryfile).
+        For possible values, see [contexts](https://doc.log10x.com/run/transform/symbol/#contexts).
+
+        The default omits `exec`, the strings from binaries. Add `exec` to include them.
       defValue: [class,enum,log]
 
     - names:
@@ -62,11 +62,11 @@ unit:
       type: list
       required: false
       doc: |
-        filters the words a symbol library index holds by the [context](https://doc.log10x.com/run/transform/symbol/#contexts) of the entries they come from.
-        A word the index knows is template text at run time; any other word is a variable.
-        Constants and config text are values a program logs, so leaving them out keeps their values out of templates and pattern names.
-        Unset, the words of every type are known.
-        For possible values, see: [contexts](https://doc.log10x.com/run/transform/symbol/#contexts).
+        Symbol types whose words count as template text at run time. Other words are treated as variables.
+        Unset, all types count.
+
+        Leaving out `const` and `text` keeps the values a program logs out of templates and pattern names.
+        For possible values, see [contexts](https://doc.log10x.com/run/transform/symbol/#contexts).
 
 
     - names:

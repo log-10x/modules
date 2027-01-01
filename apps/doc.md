@@ -4,7 +4,7 @@ icon: material/rocket-launch
 
 # Apps
 
-Start with the [**MCP Server**](https://doc.log10x.com/apps/mcp/). Install it into Claude Desktop, Code, or Cursor and it discovers your environment and sets up the capabilities below. Each can also be installed manually.
+Start with the [**MCP Server**](https://doc.log10x.com/apps/mcp/). Install it into Claude Desktop, Code, or Cursor and it sets up the apps below. Each can also be installed by hand.
 
 <div class="grid cards" markdown>
 
@@ -12,7 +12,7 @@ Start with the [**MCP Server**](https://doc.log10x.com/apps/mcp/). Install it in
 
     ___
 
-    The orchestration entry point that sets up and runs the capabilities below.
+    Sets up and runs the apps below from an AI agent.
 
     [:octicons-arrow-right-24: Learn more](https://doc.log10x.com/apps/mcp/)
 
@@ -28,7 +28,7 @@ Start with the [**MCP Server**](https://doc.log10x.com/apps/mcp/). Install it in
 
     ___
 
-    Acts on each pattern: pass, sample, compact, tier_down, offload, or drop.
+    Caps each log pattern and applies one action per service: pass, sample, compact, tier_down, offload, or drop.
 
     [:octicons-arrow-right-24: Learn more](https://doc.log10x.com/apps/receiver/)
 
@@ -44,4 +44,4 @@ Start with the [**MCP Server**](https://doc.log10x.com/apps/mcp/). Install it in
 
 ## :material-link-variant: Related
 
-- **Optimize savings:** generate custom symbols with the [Compiler app](https://doc.log10x.com/apps/compiler/). Optional.
+- [Compiler](https://doc.log10x.com/apps/compiler/) (optional): adds log messages from your own code to the library.

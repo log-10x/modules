@@ -7,7 +7,7 @@ app:
 
   title: Receiver
 
-  description: receive log/trace events from a coupled forwarder; in read-only mode emit metrics only, in read-write mode also receive and optionally compact events before they ship to output
+  description: run beside a log forwarder and cap the volume of each log pattern, with the action for lines over the cap set by each service
 
   # 'configFolders' specifies folders containing default configuration files for this module
   configFolders:

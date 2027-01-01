@@ -35,9 +35,8 @@ unit:
       required: true
       category: input            
       doc: |
-        provides a list of folders that are traversed in search of source code (e.g. .js, .cpp), 
-        binary (e.g., .so, .jar, .zip) and text (e.g., .json, .xml) files to capture symbol values from and
-        output to symbol unit files. Input folders may contain files and folders pulled from [GitHub](https://doc.log10x.com/compile/pull/github/),
+        Folders to scan for source (e.g., .js, .cpp), binary (e.g., .so, .jar, .zip) and text (e.g., .json, .xml) files.
+        They can contain files pulled from [GitHub](https://doc.log10x.com/compile/pull/github/),
         [Artifactory](https://doc.log10x.com/compile/pull/artifactory) and [S3](https://doc.log10x.com/compile/pull/s3).
  
     - names:
@@ -74,13 +73,8 @@ unit:
       required: false
       category: subprocess
       doc: |
-        The scanner can launch [subprocesses](https://doc.log10x.com/compile/scan/#subprocess_1) to capture [symbol](https://doc.log10x.com/run/transform/structure/#symbols)
-        information from specific target source/binary input files. 
-
-        Generating input file [ASTs](https://en.wikipedia.org/wiki/Abstract_syntax_tree) to scan for symbols values for complex syntaxes can be a lengthy, resource-consuming operation, which in the case of 
-        [ANTLR syntaxes](https://tomassetti.me/improving-the-performance-of-an-antlr-parser/) may timeout or run out of memory.   
-
-        Process [isolation](https://en.wikipedia.org/wiki/Process_isolation) allows for terminating scan operations that timeout for specific files, while allowing others to proceed. 
+        By default, each batch of files is scanned in a separate [subprocess](https://doc.log10x.com/compile/scan/#subprocess_1),
+        so one slow file is stopped without affecting the rest.
       defValue: false
 
     - names:
@@ -103,7 +97,7 @@ unit:
       category: subprocess
       doc: | 
         sets the maximum number of source/binary input files to scan by a single 'compile' sub-process.  
-        Set to 0 to unlimited.
+        Set to 0 for no limit.
       defValue: 200
       
       
@@ -203,10 +197,7 @@ unit:
         
         Since a [symbol](https://doc.log10x.com/run/transform/structure/#symbols) value may appear in hundreds or more locations across a code base, 
         limiting the number of symbol units to load is necessary to reduce memory consumption. 
-    
-        A second consideration is placing an upper limit on the number of units to load from the symbol library, 
-        which is the more frequent a symbol is, the lower the probability of selecting the correct origin.
-        
+
     - names:
       - scanDebugOrigins
       description: list of input file names for which to log information 

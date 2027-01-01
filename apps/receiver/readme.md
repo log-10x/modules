@@ -1,6 +1,5 @@
-## 1️⃣0️⃣❎ Receiver app
+# Receiver
 
-Receive log/trace events from a coupled forwarder; in read-only mode emit metrics only, in read-write mode also receive and optionally compact events before they ship to output.
+Runs beside a log forwarder and caps the volume of each log pattern. Each service sets the action for lines over the cap.
 
-To learn more see the Receiver [app documentation](https://doc.log10x.com/apps/receiver "Receive log/trace events from a coupled forwarder; in read-only mode emit metrics only, in read-write mode also receive and optionally compact events before they ship to output").
-
+[Documentation](https://doc.log10x.com/apps/receiver/)

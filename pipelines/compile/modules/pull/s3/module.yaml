@@ -54,7 +54,7 @@ module:
       type: list
       required: false
       doc: |
-        Exact keys of objects to pull. A key may carry a pin:
+        Exact keys of objects to pull. Every listed key must exist. A key may carry a pin:
 
         ``` yaml
         s3PullKeys:
@@ -64,13 +64,15 @@ module:
 
         An unpinned key resolves its current version when the pull runs.
 
+        The fetch manifest records each object's key, version id, ETag and sha256, with `pinned: true` for a pinned key.
+
     - names:
         - s3PullPrefixes
       description: key prefixes to pull
       type: list
       required: false
       doc: |
-        Key prefixes to pull every object under (e.g., builds/2026-10/)
+        Key prefixes to pull every object under (e.g., builds/2026-10/). Each prefix must match at least one object.
 
     - names:
         - s3PullRecursive

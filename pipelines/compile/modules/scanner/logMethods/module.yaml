@@ -32,6 +32,8 @@ module:
       doc: |
         lists 'logging' method names whose invocations to mark 'logging'. 
         Logging frameworks commonly define standard methods to emit event information to program output (e.g., 'warn', 'error').
+
+        In Java source, Python and Scala, the other strings of a method count as 'log' only when they precede the logging or throwing statement.
       
     - names:
       - logMethodRegex

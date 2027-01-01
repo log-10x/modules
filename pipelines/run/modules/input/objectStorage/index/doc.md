@@ -2,30 +2,15 @@
 icon: material/target
 ---
 
-The Index module enables [storage queries](https://doc.log10x.com/run/input/objectStorage/query) to fetch blob byte ranges (e.g., [AWS S3](https://docs.aws.amazon.com/whitepapers/latest/s3-optimizing-performance-best-practices/use-byte-range-fetches.html), [Azure](https://learn.microsoft.com/en-us/rest/api/storageservices/specifying-the-range-header-for-blob-service-operations))
-matching a specified app/service name, search term(s) and timestamp range predictably at scale.
+Indexes each log file uploaded to object storage, such as an S3 bucket, so that [queries](https://doc.log10x.com/run/input/objectStorage/query) find events without reading whole files. The index records which events each file holds and when, so a query reads only the matching byte ranges.
 
-### :material-hammer-wrench: Workflow
+<a id="workflow"></a>
 
-The index [module](https://doc.log10x.com/engine/module/) executes when S3 event notifications are sent directly to [SQS queues](https://doc.log10x.com/apps/retriever/#sqs-based-architecture), triggering index workers to process uploaded files.
+Indexing starts when a file is uploaded and runs once per file.
 
-The module comprises an _input_ and _output_ stream:
+<a id="tenxtemplate-filters"></a>
 
-- The [input stream](https://github.com/log-10x/modules/blob/main/pipelines/run/modules/input/objectStorage/query/stream.yaml) reads the events from the uploaded file to transform them into [TenXObjects](https://doc.log10x.com/api/js/#TenXObject).
-
-- The [output stream](https://github.com/log-10x/modules/blob/main/pipelines/run/modules/input/objectStorage/index/stream.yaml) performs the following actions for each TenXObject:   
-
-1. Write its [template](https://doc.log10x.com/api/js/#TenXBaseObject+template) to the [index](#indexwritecontainer) container (if not exists). 
-2. Map its [timestamp](https://doc.log10x.com/api/js/#TenXObject+timestamp) to a [Bloom filter](https://en.wikipedia.org/wiki/Bloom_filter) associated with a rolling time window specified by [indexWriteResolution](#indexwriteresolution).
-3. Append its [templateHash](https://doc.log10x.com/api/js/#TenXBaseObject+templateHash) and [vars](https://doc.log10x.com/api/js/#TenXBaseObject+vars) to the Bloom filter's hash set. Once a filter's size exceeds the Object storage's key byte length (e.g., for AWS S3 [1024 bytes](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-keys.html)), the stream writes it to the [index](#indexwritecontainer) container and assigns a new filter to the time window.
-
-### :material-filter-variant: TenXTemplate Filters
-
-TenXTemplate Bloom filters enable parallel traversal of the [index container](#indexwritecontainer) (e.g., S3 bucket) with high [test accuracy](https://doc.log10x.com/run/input/objectStorage/index/#accuracy) for fetching required byte ranges to scan for matching log/trace events.
-
-Separating low-cardinality [symbol](https://doc.log10x.com/run/transform/structure/#symbols) values into TenXTemplates and writing only template hashes and high-cardinality [variables](https://doc.log10x.com/run/transform/structure/#variables) to Bloom filters reduces their volume by over 75% compared to appending both low and high-cardinality values.
-
-Restricting Bloom filter size to the object storage's key length enables batch retrieval of filters via *list* operations (e.g., [AWS S3](https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListObjects.html): 1000 keys/request, [Azure](https://learn.microsoft.com/en-us/rest/api/storageservices/list-blobs?tabs=microsoft-entra-id): 5000 keys/request, [GCP](https://cloud.google.com/storage/docs/json_api/v1/objects/list): 1000 keys/request).
+## :material-filter-variant: How a file is indexed
 
 ```mermaid
 graph LR
@@ -76,34 +61,22 @@ graph LR
 </div>
 <!-- Mermaid enhanced diagram functionality loaded via external files -->
 
-### :material-server-outline: Compute Resources
+<a id="accuracy"></a>
+<a id="compute-resources"></a>
 
-Indexing is CPU and memory intensive during file parsing. Default k8s pod resources:
+## :material-server-outline: Sizing
 
-- **1 CPU** and **2GB memory** per pod (see [deployment guide](https://doc.log10x.com/apps/retriever/deploy/#step-4-configure-application))
-- **Autoscaling:** 2–10 replicas depending on queue depth (default 2 min, scales to 10 if backlog grows)
-- **Throughput:** One pod handles ~10–50 GB/day depending on event size and CPU availability
+| Resource | Default |
+|----------|---------|
+| Pod | 1 CPU and 2 GB of memory, as the [deployment guide](https://doc.log10x.com/apps/retriever/deploy/#step-4-configure-application) sets |
+| Replicas | 2 to 10, by queue depth |
+| Throughput | About 10 to 50 GB a day per pod, depending on event size |
+| Layout | One cluster of pods for all roles below 100 GB a day; separate index, query and stream pods above 500 GB a day |
 
-Indexing runs asynchronously, triggered by S3 event notifications, in parallel with queries. Multiple index workers process files concurrently from the SQS queue. Indexes are built once at ingest time and never recomputed.
+<a id="scaling"></a>
 
-### :material-currency-usd: Cost
+When files arrive faster than the pods index them, they wait in the queue and Kubernetes adds pods. Files without an index stay queryable through a full scan.
 
-Index building cost is part of the k8s pod resource costs, no per-GB indexing fee. You pay:
+<a id="cost"></a>
 
-- k8s pod (CPU + memory) running the index workers
-- S3 storage for index objects (~1–5% overhead vs. original data size)
-- SQS queue operations (~$0.40 per million messages)
-
-### :material-arrow-up-bold: Scaling
-
-If files upload faster than indexing, the SQS queue buffers pending work, no events are lost. Index worker pods scale up automatically via Kubernetes HPA.
-
-Unindexed files remain queryable via full scan (slower than indexed queries but functional).
-
-**Deployment topologies:**
-
-- **All-in-one:** Single pod cluster handles index, query, and stream roles (suitable for <100 GB/day)
-- **Separate clusters:** Dedicated index/query/stream pods allow independent scaling (recommended for >500 GB/day)
-
-See the [deployment guide](https://doc.log10x.com/apps/retriever/deploy/#step-4-configure-application) for sizing guidance.
-
+Indexing costs the pods that run it, the index storage (about 1 to 5% of the data) and the queue messages.

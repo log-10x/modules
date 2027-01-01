@@ -131,7 +131,7 @@ module:
       required: true
       category: log group
       doc: |
-        used within the body of the AWS 'AGetLogEvents' request
+        used within the body of the AWS 'GetLogEvents' request
         to specify the log stream name (e.g., 'my-log-stream').
         
         To learn more see [logStreamName](https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_GetLogEvents.html#CWL-GetLogEvents-request-logStreamName)

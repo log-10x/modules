@@ -106,4 +106,3 @@ module:
         is encoded when writing back to Vector. Possible values:
         - **json**: formats all fields as a JSON object
         - **delimited**: formats field values separated by the output delimiter
-        Only takes effect when vectorOutputFields is set.

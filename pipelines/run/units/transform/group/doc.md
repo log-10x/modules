@@ -5,15 +5,14 @@ icon: material/select-group
 Groups [TenXObjects](https://doc.log10x.com/api/js/#TenXObject) for filtering, aggregation, and output as single units.
 
 Log events read from an input stream can serve as a part of a larger logical group. A typical
-example of events spanning multiple sub-events are [stack traces](https://stackoverflow.com/questions/3988788/what-is-a-stack-trace-and-how-can-i-use-it-to-debug-my-application-errors) where each
-line within the stack trace may be logged as a separate line. 
+example is a [stack trace](https://stackoverflow.com/questions/3988788/what-is-a-stack-trace-and-how-can-i-use-it-to-debug-my-application-errors) where
+each line may be logged separately.
 
 Grouping enables:
 
 - **Identify** groups consuming the most storage and analytics resources 
-using [aggregators](https://doc.log10x.com/run/aggregate/). 
-This is especially valuable when storing stack traces than span 100s of lines and consume a significant amount of resources.
-- **Filter** unnecessary groups such as 'noisy' stack traces via [group filters](#groupfilters) and output [receivers](https://doc.log10x.com/run/output/receive). 
+using [aggregators](https://doc.log10x.com/run/aggregate/).
+- **Filter** whole stack traces with [group filters](#groupfilters).
 - **Optimize** storage of multi-line events by [losslessly compacting](https://doc.log10x.com/run/transform/#compact) them as composite instances.
 
 ## :material-group: Group Heads
@@ -23,7 +22,7 @@ tenXObjects which evaluate as truthy against [groupExpressions](https://doc.log1
 All subsequent TenXObjects read from the same source will join the current group until either:
 - Another group is started marked by a subsequent instance which evaluates as truthy against `groupExpressions`.
 - The number of TenXObjects in the current group exceeds [groupMaxSize](#groupmaxsize).
-- The [groupFlushTimeout](#groupflushtimeout) elapses. The interval counts per source, from the batch that carried the source's last line. On a forwarder input that batch reaches the group step up to about 2 s after the line (`parallelEventFlushInterval`), so at the 5 s default a quiet source's lines leave 5 to 7 s after its last line, however busy the other sources on the connection are. A pause of about 3 s or more in a source's own lines can seal its open group. On an input that sets [inputSequencePattern](https://doc.log10x.com/run/input/stream/#inputsequencepattern) or [inputSequenceFields](https://doc.log10x.com/run/input/stream/#inputsequencefields), as the forwarder inputs do, each combination of source and sequence values counts as its own source here.
+- The source sends no line for [groupFlushTimeout](#groupflushtimeout) (5 seconds).
 
 At that point the group is sealed as new composite TenXObject and flushed forward for aggregation and output.
 Each composite TenXObject returns the number of instances grouped within it via the [groupSize](https://doc.log10x.com/api/js/#TenXObject+groupSize) member.

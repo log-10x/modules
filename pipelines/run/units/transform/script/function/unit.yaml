@@ -27,10 +27,9 @@ unit:
       type: string
       required: true
       doc: |
-        JavaScript statements for initializing target input(s) TenxTemplates.
+        The JavaScript function name.
 
-        **NOTE**: This argument is not designed to be set directly, but instead by passing a [.js launch file](https://doc.log10x.com/config/javascript/) containing 
-        these statements nested within an [TenXObject](https://doc.log10x.com/api/js/#TenXObject) sub-class constructor as command line argument as described above.
+        Set by the [.js file](https://doc.log10x.com/config/javascript/) named at launch.
 
     - names:
       - functionClassName
@@ -38,10 +37,9 @@ unit:
       type: string
       required: true
       doc: |
-        JavaScript statements for initializing target input(s) TenxTemplates.
+        The JavaScript class name.
 
-        **NOTE**: This argument is not designed to be set directly, but instead by passing a [.js launch file](https://doc.log10x.com/config/javascript/) containing 
-        these statements nested within an [TenXObject](https://doc.log10x.com/api/js/#TenXObject) sub-class constructor as command line argument as described above.
+        Set by the [.js file](https://doc.log10x.com/config/javascript/) named at launch.
 
     - names:
       - functionType
@@ -67,8 +65,7 @@ unit:
       doc: |
         JavaScript function statements.
 
-        **NOTE**: This argument is not designed to be set directly, but instead by passing a [.js launch file](https://doc.log10x.com/config/javascript/) containing 
-        these statements nested within an [TenXObject](https://doc.log10x.com/api/js/#TenXObject) sub-class constructor as command line argument as described above.
+        Set by the [.js file](https://doc.log10x.com/config/javascript/) named at launch.
 
     - names:
       - functionFile

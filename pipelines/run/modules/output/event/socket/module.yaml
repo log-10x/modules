@@ -63,7 +63,7 @@ module:
       doc: |
         Specifies a JavaScript expression that an TenXObject must evaluate as truthy to write its
         instance/template field values to this output.
-        For example, 'outputSocketFilter: this.timestamp' will only emit [timestamped]https://doc.log10x.com/api/js/#TenXBaseObject+timestamped) TenXObjects.
+        For example, 'outputSocketFilter: this.timestamp' will only emit [timestamped](https://doc.log10x.com/api/js/#TenXBaseObject+timestamped) TenXObjects.
 
     - names:
         - outputSocketWriteObjects

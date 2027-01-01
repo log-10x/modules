@@ -2,10 +2,12 @@
 icon: material/web
 ---
 
-Enrich TenXObjects with an extracted HTTP [status code](https://en.wikipedia.org/wiki/List_of_HTTP_status_codes), if present in the underlying event's text. 
+Adds the HTTP [status code](https://en.wikipedia.org/wiki/List_of_HTTP_status_codes) of a log line, such as `404`, as a field.
 
-This module applies a heuristic that extracts HTTP status codes from tokenized log events in two phases: template-level identification to locate a valid candidate token, and instance-level extraction to parse the code value. It uses configurable arrays for validation and preclusion, ensuring efficiency (O(1) per check) and minimizing false positives.
+For example, this line gets the field `http_code` with the value `404`:
 
-This process ensures the [template](https://doc.log10x.com/run/template/) identifies the correct [variable token](https://doc.log10x.com/run/transform/structure/#variables) position once, and instances extract the HTTP code efficiently via direct access using the [token](https://doc.log10x.com/api/js/#TenXBaseObject+token) function.
+```
+192.168.43.96 - - [01/Aug/2025:22:21:50 +0000] "GET /products/lens.jpg HTTP/1.1" 404 153
+```
 
-Use the [lookup initializer](https://doc.log10x.com/run/initialize/lookup/) to map codes (e.g., 200) to messages (e.g., `OK`). 
+Use the [lookup initializer](https://doc.log10x.com/run/initialize/lookup/) to map codes to messages, such as `200` to `OK`.

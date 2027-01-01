@@ -2,8 +2,9 @@
 icon: material/file-refresh-outline
 ---
 
-Watches the local filesystem for in-place change events on configuration and symbol files, and notifies/restarts affected pipeline [units](https://doc.log10x.com/engine/pipeline/#units) or the entire pipeline.
+Applies changes to lookup and symbol files while the engine runs. With `reloadRestartPipeline` on, a changed configuration file restarts the pipeline.
 
-This mechanism works in tandem with [GitHub-Sync](https://doc.log10x.com/config/github) or the [@kubernetes](https://doc.log10x.com/config/k8s/) launch macro, which pulls named ConfigMap keys via the Kubernetes API and writes them to a local folder via atomic file replace, so the reload watcher sees a real change event and refreshes symbol, lookup, and configuration files at run time. A raw ConfigMap volume mount uses symlink swap and is NOT detected by the reload watcher, so use the @kubernetes macro instead.
+- Pull the files from [GitHub](https://doc.log10x.com/config/github).
+- On Kubernetes, use the [`@kubernetes` macro](https://doc.log10x.com/config/k8s/), which writes each ConfigMap change to a file the engine watches.
 
-For a real-world example see the [rate receiver](https://doc.log10x.com/run/receive/rate/), which reloads its field-set mute file on disk changes. A GitOps-synced commit propagates to every pod on its next sync tick (default 30s for @kubernetes), and each pipeline reloads when the new file lands on disk.
+With the macro, a commit reaches every pod within 30 seconds by default.

@@ -120,4 +120,4 @@ module:
           structure on the wire.
         - **json**: the whole rendered record is wrapped as one stringified
           field.
-        Defaults to `delimited`, which is almost always what you want.
+        Defaults to `delimited`.

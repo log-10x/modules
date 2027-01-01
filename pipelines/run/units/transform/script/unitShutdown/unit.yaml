@@ -36,8 +36,7 @@ unit:
       doc: |
         JavaScript statements for shutting down target unit(s).
 
-        **NOTE**: This argument is not designed to be set directly, but instead by passing a [.js launch file](https://doc.log10x.com/config/javascript/) containing
-        these statements nested within a [TenXUnit](https://doc.log10x.com/api/js/#TenXUnit) sub-class close() method.
+        Set by the [.js file](https://doc.log10x.com/config/javascript/) named at launch.
 
     - names:
       - unitShutdownActionsFile

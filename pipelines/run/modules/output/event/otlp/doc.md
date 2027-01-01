@@ -2,6 +2,8 @@
 icon: simple/opentelemetry
 ---
 
-Writes [TenXObject](https://doc.log10x.com/api/js/#TenXObject) instances and templates to an OpenTelemetry Collector (or any OTLP-compatible receiver) over [OTLP/gRPC](https://opentelemetry.io/docs/specs/otlp/). Each rendered event is parsed back into a JSON envelope and emitted as an OTLP `LogRecord`: the configured body field is lifted into `LogRecord.body`, every other top-level field becomes a log-record attribute.
+Sends events to an OpenTelemetry Collector, or any OTLP receiver, over [gRPC](https://opentelemetry.io/docs/specs/otlp/).
+
+Each event becomes one OTLP `LogRecord`. The field that [`outputOtlpBodyField`](#outputotlpbodyfield) names becomes the body, and every other top-level field becomes an attribute.
 
 For an example configuration, see the [OpenTelemetry Collector forwarder output](https://github.com/log-10x/modules/blob/main/pipelines/run/modules/input/forwarder/otel-collector/stream.yaml).

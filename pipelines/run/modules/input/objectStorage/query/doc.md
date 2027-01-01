@@ -2,45 +2,50 @@
 icon: octicons/filter-24
 ---
 
-Defines a search query against an object storage container (e.g., AWS S3 bucket) [index](https://doc.log10x.com/run/input/objectStorage/index). 
+Searches log files in object storage, such as an S3 bucket, and returns the matching events. The files stay where they are. An [index](https://doc.log10x.com/run/input/objectStorage/index) tells the query which parts to read.
 
-Queries can execute periodically (e.g., k8s CronJob) or ad-demand via the [REST API](https://doc.log10x.com/api/launch/#quarkus) to populate log analytics dashboards, alerts, and ad-hoc queries.
+## :material-magnify: Example
 
-Each query specifies _criteria_ and _actions_.
+This query finds the errors of `checkout` in the last hour:
 
-**Criteria** select events to fetch and transform into [TenXObjects](https://doc.log10x.com/api/js/#tenxobject):
+```yaml title="config.yaml"
+query:
+  - name: checkout-errors
+    readContainer: <bucket with the log files>
+    indexContainer: <bucket with the index>
+    target: checkout
+    from: now("-1h")
+    to: now()
+    search: severity_level == "ERROR"
+    writeResults: true
+```
 
-- [**Target**](#queryfiltertarget): target app/service whose events to query (e.g., 'myApp').
-- [**Time range**](#queryfrom): of log/trace events to fetch.
-- [**Terms**](#querysearch): query to execute against the underling storage
-- [**Filters**](#queryfilters): list of JavaScript expressions which allows for more complex filtering of which TenXObjects matching the search terms to select.
+The matching events go to the outputs of the pipeline, such as a log analyzer or a metric store. With `writeResults`, they are also saved to object storage.
 
-**Actions** specify how to further filter, [enrich](https://doc.log10x.com/run/transform/script/object/#enrich), aggregate, and stream TenXObjects to log analyzers and metric outputs (e.g., AWS CloudWatch, Prometheus).
+Run queries on a schedule, such as a Kubernetes CronJob, or through the [REST API](https://doc.log10x.com/api/launch/#quarkus).
+
+| Option | What it selects |
+|--------|-----------------|
+| [`queryTarget`](#querytarget) | The app or service whose events to search |
+| [`queryFrom`](#queryfrom), [`queryTo`](#queryto) | The time range |
+| [`querySearch`](#querysearch) | The search terms, checked against the index |
+| [`queryFilters`](#queryfilters) | JavaScript conditions, checked on each event |
+
+<a id="performance"></a>
+
+## :material-speedometer: Parallel workers
+
+Scan workers read the index, and stream workers read the events. Three options set how many run:
+
+| Option | What it sets | Shipped value |
+|--------|--------------|---------------|
+| [`queryScanFunctionParallelTimeslice`](#queryscanfunctionparalleltimeslice) | The time range of one scan worker. Shorter timeslices run more workers in parallel | `1m` |
+| [`queryScanFunctionParallelMaxInstances`](#queryscanfunctionparallelmaxinstances) | The most scan workers | 100 |
+| [`queryStreamFunctionParallelObjects`](#querystreamfunctionparallelobjects) | The most byte ranges one stream worker reads | 100 |
+
+A narrow [time range](#queryfrom) and a service name in the search make a query faster. Set [limits](#querylimitprocessingtime) on its time and result size.
 
 ## :material-floor-plan: Architecture
-
-A distributed [Stream Processing Architecture](https://docs.aws.amazon.com/whitepapers/latest/build-modern-data-streaming-analytics-architectures/what-is-a-modern-streaming-data-architecture.html) executes queries via parallel [scan](#scan) and [stream](#stream) workers to select, transform and stream TenXObjects to target output(s).  
-
-### :material-filter-variant: Scan
-
-Scan workers process [TenXTemplate Filters](https://doc.log10x.com/run/input/objectStorage/index/#tenxtemplate-filters) to identify blobs matching a target prefix (i.e., app/service name), time frame (e.g., last 10min) and search terms (e.g., ERROR).
-
-Multiple scan workers perform this workload in parallel, submitting matching byte ranges to stream workers via SQS.
-
-### :material-set-split: Stream
-
-Stream workers read object storage blob byte ranges identified by the scan workers and transform them into TenXObjects
-on which they perform the [actions](#queryactions) specified by the query.
-
-### :material-counter: Summaries
-
-Stream workers optionally write per-pattern rollups to a parallel S3 prefix `qrs/{queryId}/{sliceFrom}_{sliceTo}/{worker}.jsonl`, alongside or instead of raw events at `qr/{queryId}/{sliceFrom}_{sliceTo}/{worker}.jsonl`. Each summary record carries `summaryVolume` (event count), `summaryBytes` (UTF-8 byte total), and the named enrichment fields the pipeline initialized.
-
-Toggle via [`queryWriteSummaries`](#querywritesummaries) on the query module, or by setting `writeSummaries: true` on the `POST /retriever/query` REST request. Raw events (`qr/`) carry forensic payloads; summaries (`qrs/`) keep counts exact across all matched events instead of capped per worker.
-
-## :material-sitemap-outline: Architecture Flow
-
-The following diagram illustrates the complete distributed, parallel architecture for query execution:
 
 ```mermaid
 graph TD
@@ -88,37 +93,10 @@ graph TD
     class Elastic,Prometheus,Datadog,Splunk output
 ```
 
-### :material-check: Benefits
+<a id="scan"></a>
 
-- **Scalability**: Functions auto-scale based on query complexity and data volume
-- **Parallelism**: Time-based partitioning enables concurrent processing across multiple workers
-- **Efficiency**: Bloom filters minimize unnecessary data reads from object storage
-- **Flexibility**: Multiple output targets support different analytics use cases (logs, metrics, alerts)
-- **Cost-Effective**: SQS-based execution model scales with demand
+**Scan** workers read the index for files that match the service, the time range and the search terms.
 
-## :material-speedometer: Performance
+<a id="stream"></a>
 
-Index lookups identify matching files in under 1 second. Fetching and streaming events depends on result set size and parallel worker configuration.
-
-### Baseline
-
-- **~10K events:** 10–30 seconds with default parallel scan/stream configuration
-- **Index filters:** Identify matching files in <1 second ([accuracy](https://doc.log10x.com/run/input/objectStorage/index/#accuracy) is configurable, default ~1% false positive rate)
-- **Network limits:** S3 API throughput and network bandwidth are the practical limits at scale
-
-### Parallelism
-
-Parallel [scan](#scan) and [stream](#stream) workers fetch and parse events concurrently. Three configuration options control parallelism:
-
-- [`queryScanFunctionParallelTimeslice`](#queryscanfunctionparalleltimeslice), max time range per scan worker (e.g., `1m` = each worker scans 1 minute of index)
-- [`queryScanFunctionParallelMaxInstances`](#queryscanfunctionparallelmaxinstances), max number of parallel scan workers (default 1000)
-- [`queryStreamFunctionParallelObjects`](#querystreamfunctionparallelobjects), max byte ranges per stream worker (default 50)
-
-**Example:** 100K events over a 10-minute time range with a 1-minute timeslice produces ~10 parallel scan workers. Total query time approaches the single-worker baseline (~10–30 sec) rather than scaling linearly with result set size. Actual time depends on file size distribution, S3 API rate limits, network bandwidth, and log parsing overhead.
-
-### Optimization Tips
-
-- Use narrow [time ranges](#queryfrom) to reduce scan volume
-- Add service/host filters to narrow scope
-- For massive result sets (>10M events), split into smaller time windows
-- Use [query limits](#querylimitprocessingtime) to prevent runaway queries
+**Stream** workers read the matching parts of those files, filter the events and write them to the outputs.

@@ -24,11 +24,11 @@ unit:
     - names:
       - templateClassName
       - TenXTemplateClassName
-      description: target inputs of TenXObjects to initialize
+      description: JavaScript class name
       type: string
       required: true
       doc: |
-        specifies a regex pattern (e.g., `^fluentbit`) a target [input name](https://doc.log10x.com/run/input/stream/#inputname) must match for
+        specifies the JavaScript class name in which [templateActions](https://doc.log10x.com/run/transform/script/template/#templateactions) are defined.
      
     - names:
       - templateActions
@@ -39,8 +39,7 @@ unit:
       doc: |
         JavaScript statements for initializing target input(s) TenxTemplates.
 
-        **NOTE**: This argument is not designed to be set directly, but instead by passing a [.js launch file](https://doc.log10x.com/config/javascript/) containing 
-        these statements nested within an [TenXObject](https://doc.log10x.com/api/js/#TenXObject) sub-class constructor as command line argument as described above.
+        Set by the [.js file](https://doc.log10x.com/config/javascript/) named at launch.
 
     - names:
       - templateActionsFile

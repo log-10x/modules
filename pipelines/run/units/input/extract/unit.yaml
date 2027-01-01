@@ -147,9 +147,9 @@ unit:
 
         This setting must be specified when [extractorType](https://doc.log10x.com/run/input/extract/#extractortype) = 'json'.
         If not specified and extractorType is 'pattern',
-        the 'extractorPattern' pattern scans for regex capture groups, performing on each as'captureAll' action.
+        the 'extractorPattern' pattern scans for regex capture groups, performing a 'captureAll' action on each.
         
-        The 'alias' part is optional, and if provided is used to reference the object as it's name.
+        The 'alias' part is optional, and if provided is used to reference the object by its name.
         This is useful when multiple extractors are used to extract different things which are later used in the same way.
 
         If no capture groups are defined, any matches of the pattern within the input text line are captured.

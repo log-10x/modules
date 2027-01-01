@@ -2,8 +2,6 @@
 icon: material/globe-model
 ---
 
-Enriche TenXObjects by geo-referencing [ipAddress](https://doc.log10x.com/api/js/#TenXObject+ipAddress) values via [GeoIP DB](https://doc.log10x.com/api/js/#TenXLookup.loadGeoIPDB) lookup.
+Adds the location of an event's IP address as fields: continent, country, subdivision, city, postal code, latitude and longitude. The locations come from a [GeoIP database](https://doc.log10x.com/api/js/#TenXLookup.loadGeoIPDB).
 
-Database files [reload](https://doc.log10x.com/run/reload/) on disk changes and can [sync](https://doc.log10x.com/config/github/) from GitHub. On Kubernetes, deliver them via [ConfigMap](https://doc.log10x.com/config/k8s/) (the `@kubernetes` macro writes via temp + atomic rename, which reloads; plain volume-mounted ConfigMaps do not).
-
-Resolves IP addresses to: Continent, Country, Subdivision, City, Postal, Latitude, Longitude. 
+Database files [reload](https://doc.log10x.com/run/reload/) when they change. Deliver them from [GitHub](https://doc.log10x.com/config/github/), or from a ConfigMap with the [`@kubernetes` macro](https://doc.log10x.com/config/k8s/).

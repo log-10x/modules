@@ -26,7 +26,7 @@ module:
 
     - names:
         - outputStreamClass
-      description: fully2 qualified java.io.OutputStream/Writer sub-class name
+      description: fully qualified java.io.OutputStream/Writer sub-class name
       type: string
       category: general
       required: true

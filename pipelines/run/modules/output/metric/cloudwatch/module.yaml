@@ -147,7 +147,7 @@ module:
       category: counter
       doc: |
         sets the interval to publish metrics to the time-series destination (e.g., '1m').
-        To learn more see [rate-aggregation]https://docs.micrometer.io/micrometer/reference/concepts/rate-aggregation.html)
+        To learn more see [rate-aggregation](https://docs.micrometer.io/micrometer/reference/concepts/rate-aggregation.html)
       defValue: 1 min
 
     - names:

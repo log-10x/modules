@@ -2,9 +2,9 @@
 icon: material/text-search
 ---
 
-Analyzer inputs retrieve events from log analytics backends via REST APIs to [transform](https://doc.log10x.com/run/transform/) them into typed TenXObjects.  
+Analyzer inputs read events from a log analyzer, such as Splunk or Elasticsearch, through its REST API.
 
-The [Dev app](https://doc.log10x.com/apps/dev/) app launches analyzer inputs within scheduled tasks (e.g., k8s CronJob) to read a sample amount of events (e.g., 10Mb of events in the last 5min) to identify and report on the app/infra events that incur the highest costs. 
+The [Dev app](https://doc.log10x.com/apps/dev/) reads a recent sample of events from an analyzer and reports which ones cost the most.
 
 ### :material-toy-brick-outline: Extensibility
 
@@ -65,44 +65,45 @@ To enable trace-level logging for a specific route, add the logger to your `log4
 
 When trace logging is enabled, the route logs include:
 
-- **Request headers**: Authentication tokens, content types
-- **Request body**: Query parameters, search filters
-- **Response headers**: Rate limits, pagination info
-- **Response body**: Full API response data
+- **Request headers**: authentication tokens, content types
+- **Request body**: query parameters, search filters
+- **Response headers**: rate limits, pagination info
+- **Response body**: full API response data
 
-### :material-clipboard-check-outline: Example Debug Session
+Trace logging records full requests, including credentials. Turn it on for a short debugging session, keep the file private, and delete it afterwards.
 
-1. **Enable the logger** in `$TENX_CONFIG/log4j2.yaml`:
+??? tenx-troubleshoot "Example debug session"
 
-    ```yaml
-    loggers:
-      logger:
-        - name: splunkRoute
-          level: trace
+    1. **Enable the logger** in `$TENX_CONFIG/log4j2.yaml`:
 
-        - name: org.apache.camel
-          level: info
+        ```yaml
+        loggers:
+          logger:
+            - name: splunkRoute
+              level: trace
 
-      root:
-        level: info
-    ```
+            - name: org.apache.camel
+              level: info
 
-2. **Run the app** and check the log file:
+          root:
+            level: info
+        ```
 
-    ```bash
-    tail -f /var/log/tenx/tenx.log | grep -i splunk
-    ```
+    2. **Run the app** and check the log file:
 
-3. **Look for error patterns**:
+        ```bash
+        tail -f /var/log/tenx/tenx.log | grep -i splunk
+        ```
 
-    ```
-    # Authentication errors
-    [TRACE] splunkRoute - Response: {"messages":[{"type":"ERROR","text":"Unauthorized"}]}
+    3. **Look for error patterns**:
 
-    # Connection errors
-    [ERROR] org.apache.camel - Failed to connect to splunk.example.com:8089
+        ```
+        # Authentication errors
+        [TRACE] splunkRoute - Response: {"messages":[{"type":"ERROR","text":"Unauthorized"}]}
 
-    # Query errors
-    [TRACE] splunkRoute - Response: {"messages":[{"type":"FATAL","text":"Search query is malformed"}]}
-    ```
+        # Connection errors
+        [ERROR] org.apache.camel - Failed to connect to splunk.example.com:8089
 
+        # Query errors
+        [TRACE] splunkRoute - Response: {"messages":[{"type":"FATAL","text":"Search query is malformed"}]}
+        ```

@@ -19,11 +19,11 @@ destination below is one you own.
 | AWS CloudWatch | CloudWatch metrics, by IAM role | [cloudwatch](https://doc.log10x.com/run/output/metric/cloudwatch/) | 0 |
 | Log4j2 | a local appender, no time-series database needed | [log](https://doc.log10x.com/run/output/metric/log/) | 0 |
 
-Each output publishes one series per metric name and tag set. `topSeries` keeps an output to the tag sets with the most bytes, ranked on `summaryBytes` as the series accumulate; an admitted tag set publishes from every aggregator, and one outside the top is published once it has cost more than the smallest one inside. `0` publishes every tag set. The column gives the shipped value; the Datadog output sets 200 because Datadog bills each distinct tag set as a custom metric.
+`topSeries` limits an output to the tag sets with the most bytes. `0` publishes all of them. The column gives the shipped value.
 
 ### :material-robot-happy-outline: Logs to Metrics
 
-TenXSummary metrics provide an effective way of delivering data to ML tools like [CloudWatch](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch_Anomaly_Detection.html) and [Datadog](https://docs.datadoghq.com/monitors/types/anomaly/) to detect surges and prevent over-billing. 
+Chart and alert on these metrics in CloudWatch, Datadog or any Prometheus-compatible store.
 
 ### :octicons-package-dependents-24: Extensions
 

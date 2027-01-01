@@ -42,14 +42,9 @@ module:
       category: input
       defValue: 20000
       doc: |
-        The input answers an OTLP export only once every line of it has been
-        written back to the Collector and acknowledged, removed by the output
-        filter, or rejected by the decoder, so the Collector keeps custody of
-        each line until then. Lines the engine has not yet read wait in a
-        queue; a request that would take that queue past this many lines is
-        refused with `UNAVAILABLE` and queues nothing, and the Collector's
-        exporter retries it. The default is about ten seconds of the input's
-        2 MB a second decode budget at roughly 1 KB a record.
+        A request that would take the queue past this many lines is refused
+        with `UNAVAILABLE`, and the Collector's exporter sends it again. The
+        Collector keeps each line until Log10x has answered for it.
 
     - names:
         - otelCollectorInputMaxMessageSize
@@ -59,14 +54,10 @@ module:
       category: input
       defValue: 16MB
       doc: |
-        The size counts the request decompressed. A larger request is
-        refused, and the Collector's OTLP exporter treats the refusal as
-        permanent: it drops the request's records. gRPC's own default is
-        4 MiB, which a Collector's `batch` processor at its defaults (8,192
-        records) passes once records average more than about 500 bytes. Keep
-        the Collector's requests below this limit with `sending_queue.batch`
-        (`sizer: bytes`, `max_size`) on the exporter that sends to Log10x, as
-        the sidecar recipe does.
+        The size counts the request decompressed. Keep the Collector's
+        requests below it with `sending_queue.batch` (`sizer: bytes`,
+        `max_size`), as the sidecar recipe does: the Collector drops the
+        records of a request that is refused for its size.
 
     - names:
         - otelCollectorInputMessageField
@@ -76,11 +67,11 @@ module:
       category: input
       defValue: body
       doc: |
-        Top-level JSON field name on the input record that carries the actual
-        log line text. The default (`body`) matches the flattened shape the
-        input emits for plain-text OTLP bodies. Set to a different field name
-        if your Collector pipeline copies the log line into a different
-        attribute before exporting (e.g. an `<attr_key>` set via a transform).
+        Name of the field that carries the log line text. Set it if the
+        Collector pipeline copies the line into an attribute before exporting.
+
+        The event's source is its `service.name`, or `k8s.pod.name` where that
+        is missing.
 
     - names:
         - otelCollectorOutputHost
@@ -120,4 +111,3 @@ module:
         values:
         - **json**: formats all fields as a JSON object
         - **delimited**: formats field values separated by the output delimiter
-        Only takes effect when otelCollectorOutputFields is set.

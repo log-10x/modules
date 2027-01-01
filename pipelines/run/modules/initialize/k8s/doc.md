@@ -2,17 +2,11 @@
 icon: material/kubernetes
 ---
 
-Enrich TenXObjects with Kubernetes context by extracting container, pod, and namespace [k8s names](https://kubernetes.io/docs/concepts/overview/working-with-objects/names/) from their enclosing text. 
-
-On the [OpenTelemetry Collector](https://doc.log10x.com/run/input/forwarder/otel-collector/) input the same names come from the `k8s.container.name`, `k8s.pod.name` and `k8s.namespace.name` resource attributes. The `k8sTeamLabel` pod label comes from `k8s.pod.labels.<label>`, the default name the Collector's `k8sattributes` processor gives an extracted pod label. A Fluent Bit shaped `kubernetes` attribute is read first where a record carries one.
+Adds the container, pod and namespace names to each event as fields.
 
 ### :material-math-log: Example
 
-For the event below, the `log` field contains raw text that is [structured](https://doc.log10x.com/run/transform/structure/) into a typed TenXObject. 
-
-This module extracts underlying event Kubernetes context such including container name, pod name, and namespace as named fields from a TenXObject's surrounding [fullText](https://doc.log10x.com/api/js/#TenXBaseObject+fullText) for further processing and aggregation.
-
-For example, for the event below this module will extract the following field values:
+The event below gets these fields:
 
 ``` yaml
 container_name: coredns

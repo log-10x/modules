@@ -73,7 +73,7 @@ graph LR
   
     ---
   
-    Receive which TenXObjects to output based on local and environment-wide policies
+    Limit, offload or compact events by policy.
   
     [:octicons-arrow-right-24: Learn more](https://doc.log10x.com/run/output/receive/)
 

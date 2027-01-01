@@ -26,7 +26,7 @@ module:
 
     - names:
       - levelField
-      description: lists level severity terms
+      description: name of the field that stores the severity
       type: string
       required: false
       doc: |

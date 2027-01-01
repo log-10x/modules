@@ -2,15 +2,9 @@
 icon: simple/splunk
 ---
 
-Configures a Cloud/On-premises Splunk input from which to read events to transform into typed [TenXObjects](https://doc.log10x.com/api/js/#TenXObject).
+Reads a recent sample of events from Splunk Enterprise or Splunk Cloud, so the [Dev app](https://doc.log10x.com/apps/dev/) can report which ones cost the most.
 
-Instances of this [module](https://doc.log10x.com/engine/module/) define a connection to a hosted/on-premises
-Splunk cluster from which events to retrieve, as well as the querying logic used
-such as chronological direction, start values, time ranges, and page size
-of each API request sent.
-
-Splunk inputs commonly run within scheduled jobs (e.g., k8s CronJob)
-to retrieve a recent sample amount of events (e.g., 200MB in the last 10min) to [transform](https://doc.log10x.com/run/transform/) into TenXObjects as part of the [Dev app](https://doc.log10x.com/apps/dev/) app.
+Each input names one Splunk deployment and the query to run: the time range, the order of events, and the page size of each request.
 
 ## Architecture
 
@@ -37,18 +31,6 @@ graph LR
 
 </div>
 
-🔍 **Splunk API**
-:   Polls Splunk's [REST API](https://docs.splunk.com/Documentation/Splunk/latest/RESTREF/RESTsearch) at regular intervals to fetch search results
-
-🛤️ **Camel Route**
-:   Submits search jobs and retrieves results in configurable page sizes
-
-⚙️ **10x Pipeline**
-:   [Transforms](https://doc.log10x.com/run/transform/) raw events into structured TenXObjects with [symbol](https://doc.log10x.com/compile/scan/) enrichment
-
-📈 **TenXSummary**
-:   Outputs aggregated metrics to [time-series](https://doc.log10x.com/run/output/metric/) outputs
-
 === ":material-account-key-outline: Prerequisites"
 
     ??? tenx-user "Splunk User Permissions"
@@ -61,72 +43,39 @@ graph LR
 
     ??? tenx-cloud "Network Requirements"
 
-        - Outbound HTTPS access to Splunk management port (default: 8089)
-        - For Splunk Cloud: Ensure your IP is allowlisted
+        - Outbound HTTPS access to the Splunk management port (default: 8089)
+        - For Splunk Cloud, add the host's IP to the allow list
 
 === ":material-wrench-outline: Troubleshooting"
 
     ??? tenx-troubleshoot "SSL Certificate Errors"
 
-        **Error:** `PKIX path building failed` or `unable to find valid certification path`
-
-        **Solution:** For self-signed certificates in dev/test environments:
-
-        ```yaml
-        splunk:
-          - name: DevSplunk
-            verifySSL: false
-        ```
-
-        For production, import the Splunk CA certificate into your Java truststore.
+        - **Error:** `PKIX path building failed` or `unable to find valid certification path`
+        - **Fix:** import the Splunk CA certificate into the Java truststore. In a test environment, set `verifySSL: false`.
 
     ??? tenx-troubleshoot "Authentication Failures"
 
-        **Error:** `401 Unauthorized` or `Authentication failed`
+        - **Error:** `401 Unauthorized` or `Authentication failed`
+        - **Fix:** check the user's capabilities, and test the credentials:
 
-        **Checklist:**
-
-        1. Verify username/password are correct
-        2. Check user has required Splunk capabilities
-        3. Ensure credentials are properly passed via environment variables
-        4. Test credentials with curl:
-           ```bash
-           curl -k -u username:password https://splunk-host:8089/services/server/info
-           ```
+        ```bash
+        curl -k -u username:password https://splunk-host:8089/services/server/info
+        ```
 
     ??? tenx-troubleshoot "No Results Returned"
 
-        **Symptoms:** Pipeline starts but no events are processed
-
-        **Checklist:**
-
-        1. Verify the search query returns results in Splunk UI
-        2. Check `totalEventsLimit` isn't set too low
-        3. Ensure `enabled: true` is set (or not explicitly set to false)
-        4. Review query time range matches available data
+        - **Symptom:** the pipeline starts and processes no events.
+        - **Fix:** run the search in Splunk over the same time range, and check `totalEventsLimit` and `enabled: true`.
 
     ??? tenx-troubleshoot "Connection Timeouts"
 
-        **Error:** `Connection timed out` or `Read timed out`
-
-        **Solutions:**
-
-        - Check network connectivity to Splunk host
-        - Verify firewall rules allow port 8089
-        - For Splunk Cloud, ensure IP allowlisting
-        - Increase `totalDuration` for slow networks
+        - **Error:** `Connection timed out` or `Read timed out`
+        - **Fix:** open port 8089 from this host, and raise `totalDuration` on a slow network.
 
     ??? tenx-troubleshoot "Rate Limiting"
 
-        **Symptoms:** Intermittent failures, `429 Too Many Requests`
-
-        **Solution:** Increase polling interval:
-
-        ```yaml
-        splunk:
-          - name: RateLimited
-            queryInterval: $=parseDuration("10s")
-        ```
+        - **Error:** `429 Too Many Requests`
+        - **Fix:** raise the polling interval with `queryInterval: $=parseDuration("10s")`.
 
 === ":material-shield-lock-outline: Security"
 

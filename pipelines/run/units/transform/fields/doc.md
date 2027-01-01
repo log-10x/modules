@@ -2,11 +2,37 @@
 icon: material/equal
 ---
 
-Extracts JSON objects and KV structures from [TenXTemplates](https://doc.log10x.com/run/template) as named fields.
+Reads JSON and key=value text as named fields, which scripts and outputs use by name.
 
-This process enables [TenXObjects](https://doc.log10x.com/api/js/#TenXObject) to access nested JSON/KV values at runtime as named members.
+### :material-file-cog: Profiles
 
-For an hybrid JSON/plain event whose [text](https://doc.log10x.com/api/js/#TenXBaseObject+text) value is:
+A profile sets `fieldReaders` and `compactFields` for one source, so its main fields stay searchable on compact events. For a security source, they are the fields its Splunk add-on uses to fill the CIM data models, under the add-on's names:
+
+- `windows-security-xml.yaml`: Windows Security events in XML.
+- `windows-security-classic.yaml`: Windows Security events in classic text.
+- `sysmon.yaml`: Sysmon events.
+- `stream-dns.yaml`, `stream-tcp.yaml` and `stream-ip.yaml`: Splunk Stream DNS, TCP and IP events.
+- `fortigate.yaml`: FortiGate key=value logs.
+
+`kubernetes-json.yaml` is for Kubernetes container logs that reach Splunk as whole JSON records, as Fluent Bit's kubernetes filter writes them. A search that filters or groups by the fields it lists needs no expansion. They have the names Splunk's JSON extraction gives them:
+
+- the stream
+- the namespace, pod, container and node
+- the container image, its id and the container id
+- the pod id and address
+- the common workload labels, such as `app.kubernetes.io/name`
+
+The profiles are in the config folder [run/fields](https://github.com/log-10x/config/tree/main/pipelines/run/fields). Select one by its path on the launch line:
+
+```bash
+tenx @run/input/forwarder/fluentbit @apps/receiver receiverOptimize true @run/fields/sysmon.yaml
+```
+
+Select one profile per Receiver. Each security file lists the data models its fields fill.
+
+### :material-code-json: Example
+
+For a hybrid JSON/plain event whose [text](https://doc.log10x.com/api/js/#TenXBaseObject+text) value is:
 
 ``` json 
 17/06/24 17:38:00 INFO ExecutorRunnable: Prepared Local resources Map(__spark__.jar -> resource 
@@ -37,7 +63,7 @@ If a JSON/KV field appears more than once within an TenXObject's text, it can be
 
 ### :material-file-tree: Readers
 
-`fieldReaders` selects the readers that find the fields of each TenXTemplate, in place of the JSON and key-value scan: `xml`, `kv`, `json`, `columns` and `lines`. The first reader that reads a template's text gives its fields, once per template. Each event of the template then reads its values from its own text at the same places.
+`fieldReaders` sets the formats to read: `xml`, `kv`, `json`, `columns` and `lines`. The first that fits is used. Unset, the engine scans for JSON and key=value text.
 
 An XML field is named by its path, such as `Event.System.EventID`, or by the attribute that `fieldNameAttributes` names, such as `Event.EventData.SubjectUserName` with `Data@Name`. A JSON field is named by its key path, such as `userIdentity.arn` or `resources[].ARN`. A column is named by its position in `fieldColumns`.
 
@@ -62,30 +88,4 @@ compactFields:
   - Event.EventData.NewProcessName=process_path
 ```
 
-An event whose listed fields cannot be given exactly as its text holds them is written whole instead. `compactFieldsWhole()` returns why, so that an aggregator can count such events.
-
-### :material-file-cog: Profiles
-
-A profile sets `fieldReaders` and `compactFields` for one source. A security source's profile lists the fields that its Splunk add-on reads to fill its CIM data models, under the add-on's names:
-
-- `windows-security-xml.yaml`: Windows Security events in XML.
-- `windows-security-classic.yaml`: Windows Security events in classic text.
-- `sysmon.yaml`: Sysmon events.
-- `stream-dns.yaml`, `stream-tcp.yaml` and `stream-ip.yaml`: Splunk Stream DNS, TCP and IP events.
-- `fortigate.yaml`: FortiGate key=value logs.
-
-`kubernetes-json.yaml` is for Kubernetes container logs that reach Splunk as whole JSON records, as Fluent Bit's kubernetes filter writes them. A search that filters or groups by the fields it lists needs no expansion. They have the names Splunk's JSON extraction gives them:
-
-- the stream
-- the namespace, pod, container and node
-- the container image, its id and the container id
-- the pod id and address
-- the common workload labels, such as `app.kubernetes.io/name`
-
-The profiles are in the config folder [run/fields](https://github.com/log-10x/config/tree/main/pipelines/run/fields). Select one by its path on the launch line:
-
-```bash
-tenx @run/input/forwarder/fluentbit @apps/receiver receiverOptimize true @run/fields/sysmon.yaml
-```
-
-Select one profile per Receiver. Two profiles that share an entry list it twice, which stops the launch. The first lines of each file name what it was checked with and, for a security source, the data models its fields fill.
+An event that cannot carry its listed fields exactly is written whole, and `compactFieldsWhole()` returns the reason.

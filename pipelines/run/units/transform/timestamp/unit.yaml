@@ -44,7 +44,7 @@ unit:
         controls the direction(s) to search for timestamps within an TenXObject's [text](https://doc.log10x.com/api/js/#TenXBaseObject+text) field. 
         Possible values: 
 
-        - **fromStart**: search for [timestampMaxPerObject](https://doc.log10x.com/run/transform/timestamp/#timestampmaxperobject) from the start of [text]https://doc.log10x.com/api/js/#TenXBaseObject+text)
+        - **fromStart**: search for [timestampMaxPerObject](https://doc.log10x.com/run/transform/timestamp/#timestampmaxperobject) from the start of [text](https://doc.log10x.com/api/js/#TenXBaseObject+text)
         to restrict the search to [searchLengthLimitFromStart](https://doc.log10x.com/run/transform/timestamp/#timestampsearchlengthlimitfromstart) characters  
 
         - **fromEnd**: search backward for [timestampMaxPerObject](https://doc.log10x.com/run/transform/timestamp/#timestampmaxperobject) from the end of [text](https://doc.log10x.com/api/js/#TenXBaseObject+text)

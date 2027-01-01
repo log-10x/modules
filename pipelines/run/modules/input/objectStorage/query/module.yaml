@@ -59,8 +59,7 @@ module:
 
         If not specified, defaults to `ERROR`, `INFO`, `PERF`.
 
-        **Note:** `PERF` is required for console progress tracking (gauges, completion detection).
-        Disabling it will cause the console to not detect query completion.
+        Include `PERF` to show progress and completion in the console.
 
         ``` yaml
         queryLogLevels: ERROR,INFO,PERF
@@ -89,20 +88,9 @@ module:
       defValue: false
       category: general
       doc: |
-        Controls whether the stream pipeline launches the JSONL results writer
-        in addition to the byte-count marker backstop used by the query
-        coordinator.
-
-        Defaults to `false` so the extra JSONL upload only runs when a caller
-        explicitly opts in. The query coordinator forwards this flag to each
-        stream worker it dispatches via a `queryObjectWriteResults=<value>`
-        bootstrap arg on the stream pipeline launch.
-
-        Out-of-band consumers like the Log10x MCP server set this to `true`
-        so they can retrieve full event payloads from S3 under
-        `{indexObjectPath(queryResults)}/{queryId}/{sliceFrom}_{sliceTo}/*.jsonl`.
-        Deployments that only rely on the coordinator's numeric-key poll
-        leave this off.
+        Saves matched events to object storage as JSONL, under
+        `qr/{queryId}/{sliceFrom}_{sliceTo}/`. The Log10x MCP server turns this
+        on to read the events of a query.
 
         ``` yaml
         queryWriteResults: true
@@ -116,23 +104,10 @@ module:
       defValue: false
       category: general
       doc: |
-        Controls whether the stream pipeline launches a TenXSummary-mode
-        results writer in addition to the events writer (gated by
-        `queryWriteResults`) and the byte-count marker backstop.
-
-        Defaults to `false`. The query coordinator forwards this flag to each
-        stream worker it dispatches via a `queryObjectWriteSummaries=<value>`
-        bootstrap arg on the stream pipeline launch.
-
-        When set to `true`, per-slice aggregated summaries (count, bytesum,
-        grouping fields produced by `run/aggregate/stream`) are written to
-        `{indexObjectPath(querySummaries)}/{queryId}/{sliceFrom}_{sliceTo}/*.jsonl`.
-        Consumers (e.g. log10x_pattern_trend, log10x_top_patterns) can poll
-        these per-slice summaries to render time-spread results for high-cardinality
-        patterns without paying the bandwidth cost of full event JSONL.
-
-        Independent of `queryWriteResults`; either can be on in isolation
-        or both together.
+        Saves the event count, the bytes and the enrichment fields of each
+        pattern to object storage, under
+        `qrs/{queryId}/{sliceFrom}_{sliceTo}/`. Works with `queryWriteResults`
+        on or off. Set `writeSummaries: true` in a REST request for the same.
 
         ``` yaml
         queryWriteSummaries: true
@@ -154,19 +129,13 @@ module:
 
     - names:
         - queryResultTarget
-      description: optional Tier-1 result-sink redirect prefix for query OUTPUT
+      description: folder for query results
       type: string
       required: false
       category: filter
       doc: |
-        Optional bare-token prefix under which query RESULT objects
-        (`qr/`, `qrs/`, `q/` markers, `_DONE.json`) are written, inside the
-        SAME index container as `queryTarget`. When omitted or blank, results
-        are written under `queryTarget`, byte-identical to legacy behavior.
-        Must match `[A-Za-z0-9_-]+` (no slashes, separators, or `..`); a
-        violating value fails the query closed. The READ path for the durable
-        index (templates, byte ranges, reverse index) is unaffected and always
-        uses `queryTarget`.
+        Folder for query results, in the index container. Defaults to
+        `queryTarget`. Use letters, digits, `_` and `-`.
 
     - names:
         - querySearch
@@ -248,13 +217,8 @@ module:
       defValue: 0
       category: filter
       doc: |
-        Set by the query coordinator on each remote subquery it dispatches.
-        A subquery sees only its own time slice in `queryFrom`/`queryTo`;
-        this carries the start of the whole query, so the first slice can
-        tell that a byte range beginning before the query window is its own
-        to stream in full (see `queryObjectUntimestamped` on the
-        [object](https://doc.log10x.com/run/input/objectStorage/query/object/) module).
-        `0` (the default) means this query is not a slice of a wider one.
+        The start of the whole query. The query coordinator sets it on each
+        worker.
 
   # ----------------------------- Container Options ---------------------------
 

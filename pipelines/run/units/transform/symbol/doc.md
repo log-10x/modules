@@ -4,8 +4,7 @@ icon: material/origin
 
 Identify the source code/binary executable origin of [symbol](https://doc.log10x.com/run/transform/structure/#symbols) values within [TenXTemplate](https://doc.log10x.com/engine/design/#optimization-model) hidden classes.
 
-Identifying where each symbol value originated from within TenXTemplates enables [reflective programming](https://en.wikipedia.org/wiki/Reflective_programming) wherein [TenXObjects](https://doc.log10x.com/api/js/#TenXObject)
-can inspect their structure and member types and source code/executable file origin.
+Scripts can read the source file, class and function of each log line.
 
 Each symbol lists its file of origin (e.g., foo.js, sudo, acme.dll) and the 
 [context](#contexts) in which it appears in it (e.g., class/func/enum name, string format..).

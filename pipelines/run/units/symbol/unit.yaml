@@ -61,8 +61,5 @@ unit:
         of symbol sequences in a target TenXTemplate to identify the logical "message" portions of app/infra
         events vs. variable values and [MDC context](https://logging.apache.org/log4j/2.x/manual/thread-context.html). 
         
-        Since symbols may appear in hundreds or more locations across a code base, 
-        limiting the number of symbol units to load is necessary to reduce memory consumption.    
-        A second consideration in placing an upper limit on the number of units to load from the symbol library 
-        is the more frequent a symbol is, the lower the probability of selecting its correct origin.
+        A lower value uses less memory.
           

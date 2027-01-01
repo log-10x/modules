@@ -4,17 +4,6 @@ icon: material/butterfly-outline
 
 Transform raw log events into typed objects with direct access to fields, timestamps, and structure, without per-event parsing or regex. The resulting `TenXObjects` support enrichment, filtering, aggregation, and lossless volume reduction.
 
-Raw logs are costly, inefficient, and hard to analyze due to:
-
-:material-forest-outline: **Repetitive Structure**
-:   Identical log patterns repeat millions of times with varying values
-
-:material-shape-plus-outline: **Mixed Formats**
-:   combined timestamps, JSON, and free text demand complex parsing
-
-:material-speedometer: **Performance Overhead**
-:   Every event parsed from scratch, same JSON structure, same regex, millions of times per hour
-
 ## :material-language-javascript: Capabilities
 
 Transforming an input log/trace event into a typed [TenXObject](https://doc.log10x.com/api/js/)
@@ -221,7 +210,7 @@ The 10x Engine automatically extracts these values and makes them accessible via
 
 TenXObjects can be enriched with [calculated fields](https://doc.log10x.com/run/transform/script/object/#enrich) that provide additional context for aggregation and [filtering](https://doc.log10x.com/run/output/receive/).
 
-The 10x Engine includes built-in enrichment [modules](com/concepts/module/) that add calculated fields such as severity level, k8s context, multi-line grouping, and more.
+The 10x Engine includes built-in enrichment [modules](https://doc.log10x.com/engine/module/) that add calculated fields such as severity level, k8s context, multi-line grouping, and more.
 
 === ":material-information-outline: Level"
 
@@ -229,7 +218,7 @@ The 10x Engine includes built-in enrichment [modules](com/concepts/module/) that
 
     For example, in the k8s example [event](#plain) above, the severity is automatically computed as `ERROR` from the `E` prefix in the timestamp `E0925 14:32:45.678901`.
     
-    **NOTE**: Calculations are performed once per [TenXTemplate](https://doc.log10x.com/engine/design/#optimization-model) rather than for each event instance. This approach makes severity classification extremely efficient at scale. To learn more see [Severity Level Enrichment](https://doc.log10x.com/run/initialize/level/).
+    To learn more see [Severity Level Enrichment](https://doc.log10x.com/run/initialize/level/).
 
 
 === ":material-kubernetes: K8s"
@@ -331,7 +320,7 @@ This approach mirrors [Protocol Buffers](https://blog.calvinsd.in/data-serializa
 
 In compact form the event's footprint is **36% in volume** (662B vs. 1835B) compared to its raw form with **no loss** of information.
 
-Each timestamp travels as one epoch value, so its instant is always kept. Its text comes back exactly when written in UTC with `Z` or `+0000`, or with no zone; a timestamp with any other offset or zone name (`-0700`, `+05:30`, `PDT`, `GMT`) can come back written in another zone. When the engine reads a file whose lines end in CR LF, the CR of the line break that ends an event is not kept in the compact form: the event decodes with LF where the file had CR LF. Line breaks inside a multi-line event, CR LF or a lone CR, decode as they were read, and a CR that a forwarder sends inside a record is kept. A file without a final newline comes back with one.
+Each timestamp keeps its instant. One with a zone offset or name can come back written in another zone. See [timestamp and line-ending details](https://doc.log10x.com/run/transform/timestamp/#timestamps-in-compact-events).
 
 Compacting [Grouped instances](https://doc.log10x.com/run/transform/group/) (e.g., stack traces) can reduce transport and storage volume by *more than 90%* compared to serializing each element of the group separately.
 
@@ -343,4 +332,4 @@ The Template loader reads TenXTemplate schemas as JSON objects from a [template 
 
 At runtime each compact TenXObject will replace its template's `$` variable [placeholders](#varplaceholder) with its own instance-specific [variable](https://doc.log10x.com/api/js/#TenXBaseObject+vars) and [timestamp](https://doc.log10x.com/api/js/#TenXObject+timestamp) values  to render its original full-text representation accessible via the [text](https://doc.log10x.com/api/js/#TenXObject+text) field.
 
-An event of 65,535 characters or more, or one whose template record would reach that length once written, is sent whole. When compact events are expanded, an output that filters on `isEncoded` leaves such an event out and one that filters on `isObject` keeps it.
+An event of 65,535 characters or more is sent whole. See [events sent whole](https://doc.log10x.com/run/template/#events-sent-whole).

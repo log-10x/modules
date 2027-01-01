@@ -4,6 +4,8 @@ icon: simple/datadog
 
 In a **file relay**, [Fluent Bit + 10x](../fluentbit/) reads the application's log files, filters and optionally compacts the events, and writes them to a second folder. The Datadog Agent ships that folder to Datadog and keeps its own buffering, retries and metadata enrichment.
 
+Use it on VMs and hosts where the Datadog Agent already runs for metrics, APM and logs. On Kubernetes, run [Fluent Bit](../fluentbit/) or the [OTel Collector](../otel-collector/) as the log forwarder, sending to Datadog through its HTTP API output plugin.
+
 ## Architecture
 
 <div style="text-align: center;">
@@ -30,26 +32,12 @@ graph LR
 
 </div>
 
-### Data Flow
+### File relay
 
-- 📝 **App Logs (Folder A)**: the application writes its logs to their original location.
-- 🔧 **Fluent Bit + 10x**: Fluent Bit reads Folder A, and 10x filters and optionally compacts the events.
-- 📂 **Processed Logs (Folder B)**: 10x writes the processed events to this new location.
-- 📤 **Datadog Agent**: the Agent monitors Folder B with a standard `logs_config` and forwards the events.
-- 🐶 **Datadog**: Datadog receives the processed events through the standard Intake API.
-
-### Why File Relay?
-
-| Benefit | Description |
-|---------|-------------|
-| 🔧 **Standard Agent** | No custom plugins, no protocol changes |
-| 🐶 **Agent Handles Enrichment** | Tagging, host metadata, and service correlation stay with the Agent |
-| 🔒 **Agent Handles Reliability** | Buffering, retries, and backpressure stay with the Agent |
-| ✅ **Proven Pattern** | Uses existing [Fluent Bit + 10x](../fluentbit/) integration |
-
-### When to Use
-
-This module suits **VM/traditional infrastructure** where the Datadog Agent already runs for metrics, APM and logs. On Kubernetes, run [Fluent Bit](../fluentbit/) or the [OTel Collector](../otel-collector/) as the log forwarder, sending to Datadog through its HTTP API output plugin.
+| Part | What it does |
+|------|--------------|
+| Fluent Bit + 10x | Reads the application's log files in Folder A and writes the processed events to Folder B |
+| Agent | The stock Agent, with a standard `logs_config` for Folder B. It keeps tagging, host metadata, buffering and retries |
 
 ??? tenx-keyfiles "Key Files"
 

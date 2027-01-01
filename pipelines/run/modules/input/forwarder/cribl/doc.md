@@ -73,7 +73,7 @@ graph LR
         tenx @run/input/forwarder/otel-collector @apps/receiver receiverOptimize true varMaxRecurIndexes 0 timestampZone UTC timestampMaxPerObject 1 groupJoinLines false @run/fields/<field profile>.yaml
         ```
 
-    The last argument names the source's field profile. With it, Log10x keeps an event as its original text when compacting would save too little. Leave it out for a source with no profile.
+    The last argument names the source's field profile. Leave it out for a source with no profile.
 
     | Source | Profile |
     |--------|---------|
@@ -105,7 +105,7 @@ graph LR
           disabled: true
     ```
 
-    The Destination sets `preserveNativeAnyValue: true` to pass the event text to Log10x as plain text. Its `onBackpressure: block` keeps each event in Cribl until Log10x accepts it. While Log10x is busy or stopped, Cribl applies backpressure to the Sources, which pauses all their events, including those on other Routes.
+    The Destination sets `preserveNativeAnyValue: true` to pass the event text to Log10x as plain text.
 
     ```yaml title="outputs.yml"
     outputs:
@@ -123,9 +123,7 @@ graph LR
 
 ??? tenx-transform "Step 4: Pipeline to Log10x"
 
-    The Code Function of this Pipeline turns each event into an OTLP log record, with the Splunk metadata as resource attributes and the text as the body. The OTLP Logs Function formats the record for the Destination and needs `preserveNativeAnyValue: true` as well.
-
-    Functions from the Pipelines these sources used before, such as Mask, Drop, Sampling or Lookup, go at the top of this Pipeline, above the Code Function.
+    Put the Functions these sources used before, such as Mask, Drop, Sampling or Lookup, at the top of this Pipeline, above the Code Function.
 
     ```yaml title="pipelines/to_tenx/conf.yml"
     functions:
@@ -150,6 +148,7 @@ graph LR
             for (const k of Object.keys(__e)) { if (!k.startsWith('__') && k !== '_time') delete __e[k]; }
             __e.resource = { attributes: res };
             __e.scope_logs = [{ scope: { name: 'cribl' }, log_records: [rec] }];
+      # Formats the record for the Destination.
       - id: otlp_logs
         filter: "true"
         conf:
@@ -158,9 +157,8 @@ graph LR
 
 ??? tenx-transform "Step 5: Pipeline back"
 
-    This Pipeline sends each template record to the `tenx_dml` index with the sourcetype `tenx_dml_raw_json`. Each compact event goes to the compact index (`<compact index>` in the code), whatever its original index, with the sourcetype `tenx_encoded` and the host and source of the original event.
-
-    Each compact event carries two indexed fields for the Log10x App. `tenx_sourcetype` holds the original sourcetype, so the app applies that sourcetype's field extractions. `tenx_time=sender` makes the app use the time Cribl gave the event in place of a timestamp in the event's text.
+    - Template records go to `tenx_dml`.
+    - Compact events go to `<compact index>` as `tenx_encoded`, with their original host and source.
 
     ```yaml title="pipelines/from_tenx/conf.yml"
     functions:
@@ -185,7 +183,9 @@ graph LR
                 sourcetype: 'tenx_encoded',
                 host: ra['host.name'],
                 source: ra['com.splunk.source'],
+                // The app applies this sourcetype's field extractions.
                 tenx_sourcetype: ra['com.splunk.sourcetype'],
+                // The app uses the time Cribl gave the event.
                 tenx_time: 'sender' });
             }
             for (const k of Object.keys(__e)) { if (!k.startsWith('__') && k !== '_time') delete __e[k]; }
@@ -196,7 +196,7 @@ graph LR
 
 ??? tenx-cribl "Step 6: Routes"
 
-    The first Route sends what comes back from Log10x to Splunk, and the second sends the events its filter matches to Log10x. Put both above the other Routes, in this order. With the Final flag on, no later Route takes these events, and each event reaches Splunk once.
+    Put both Routes above the others, in this order, with Final on.
 
     ```yaml title="pipelines/route.yml"
     routes:
@@ -219,3 +219,7 @@ graph LR
     Search the compact index through the app's `tx` macro, for example `` index=<compact index> `tx` ``. The events come back as their original text.
 
     A new template takes about a minute to reach the indexers. Until then its compact events come back unexpanded, with `tenx_expand_refused` set to `no-template`.
+
+## Delivery
+
+With `onBackpressure: block`, Cribl keeps each event until Log10x accepts it, and pauses its Sources meanwhile, including their events on other Routes.

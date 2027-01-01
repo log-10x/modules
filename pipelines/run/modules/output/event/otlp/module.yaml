@@ -159,10 +159,7 @@ module:
       category: encoding
       required: false
       doc: |
-        Names of TenXObject intrinsic/extracted/calculated fields to write on
-        each event. With `outputOtlpEncodeType: delimited` and a single field
-        carrying a JSON envelope (e.g. `fullText`), the appender re-parses the
-        envelope to recover the original key/value structure.
+        Fields to write on each event.
 
     - names:
         - outputOtlpWriteObjects
@@ -189,10 +186,7 @@ module:
         LogRecord with no body and the attributes `templateHash`, `template`
         and `tenx_tag` = `tenx-template`; route on `tenx_tag` to send templates
         and compact events to different destinations.
-        The OpenTelemetry Collector forwarder input sets this on its own output
-        whenever `receiverOptimize` is on. Passing `outputOtlpWriteTemplates` on
-        the command line adds a second OTLP output at the default host and port
-        (127.0.0.1:4317), which is the Receiver's own input on that path.
+        With the OpenTelemetry Collector input, leave this unset. The input sets it.
 
     - names:
         - outputOtlpFilter
@@ -214,10 +208,8 @@ module:
       required: false
       defValue: delimited
       doc: |
-        Wire encoding used by the engine to render fields into the bytes the
-        appender receives. The appender always parses the rendered text as
-        JSON; with `delimited` and a single JSON-shaped field (`fullText`),
-        the envelope is recovered intact.
+        How fields are written. `delimited` with one field that holds the whole JSON event, such
+        as `fullText`, keeps the event's own keys and values.
 
     - names:
         - outputOtlpEncodeDelimiter

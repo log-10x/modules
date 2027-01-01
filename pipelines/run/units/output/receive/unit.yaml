@@ -38,7 +38,7 @@ module:
         The current TenXObject's [outputType](https://doc.log10x.com/api/js/#TenXObject+outputType) and  [outputPath](https://doc.log10x.com/api/js/#TenXObject+outputPath)  intrinsic fields provide information about the output
         for which the current TenXObject is a candidate.
   
-        This option is primarily used by 10x modules [receiver modules](https://doc.log10x.com/run/output/receive)
+        This option is primarily used by [Receiver modules](https://doc.log10x.com/run/output/receive)
         to provide control over the volume of data is written out by the 
         pipeline to target output(s).
   

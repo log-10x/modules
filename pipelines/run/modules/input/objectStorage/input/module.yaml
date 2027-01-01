@@ -41,9 +41,7 @@ module:
         objectStorageClassName: AWS:com.log10x.ext.cloud.index.access.AWSIndexAccess
         ```
 
-        Azure Blob Storage is reached the same way, and requires a storage account
-        with a flat namespace. Hierarchical namespace accounts order listings
-        differently, which the index scan depends on.
+        On Azure Blob Storage, use a storage account with a flat namespace:
 
         ``` yaml
         objectStorageClassName: Azure:com.log10x.ext.cloud.index.access.AzureIndexAccess

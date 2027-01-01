@@ -40,8 +40,7 @@ unit:
       doc: |
         JavaScript statements for initializing target input(s). 
         
-        **NOTE**: This argument is not designed to be set directly, but instead by passing a [.js launch file](https://doc.log10x.com/config/javascript/) containing 
-        these statements nested within an [TenXInput](https://doc.log10x.com/api/js/#TenXInput) sub-class constructor as described above.
+        Set by the [.js file](https://doc.log10x.com/config/javascript/) named at launch.
         
     - names:
       - inputActionsFile

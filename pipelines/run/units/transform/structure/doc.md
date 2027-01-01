@@ -4,7 +4,7 @@ icon: material/shape-plus-outline
 
 Structure events read from [input](https://doc.log10x.com/run/input/stream/) using [Symbol libraries](https://doc.log10x.com/run/symbol) into typed [TenXObjects](https://doc.log10x.com/api/js/#TenXObject).
  
-The structuring process breaks down each input event into its discrete values and classifies each value as either a [variable](#variables), [symbols](#symbol) or [delimiter](#delimiters) using information from the symbol library. An event's _structure_ is defined by its sequence of symbols and delimiter values (excluding variables).
+Splits each event into fixed words, which come from code ([symbols](#symbols)), values, which change ([variables](#variables)), and [delimiters](#delimiters).
 
 Events sharing the same structure are assigned an `TenXTemplate` (i.e. _hidden class_) as a joint schema, similar to a programmatic class that defines the structure of its instances. 
 
@@ -40,7 +40,7 @@ Values the symbol library does not hold, every number or digit-led token, and th
 - Span IDs (e.g., 0x051581bf3cb55c13) 
 
 ### :material-alphabetical-variant: **`Symbols`**
-Values extracted from source code and binary artifacts at compile-time and stored in a target [Symbol library](https://doc.log10x.com/run/symbol), plus configured literals. A token is a symbol when the library holds it, it is not a number or a digit-led token, and it is not a MAC address octet. These include:
+Words the [symbol library](https://doc.log10x.com/run/symbol) knows from source code, plus configured literals. Numbers, tokens that start with a digit and MAC address octets are never symbols. These include:
 - Class names (e.g., MyClient, MyServer)
 - Function/method names (e.g., info, warn) 
 - Enum literals (e.g., STATUS, ERROR, OK)

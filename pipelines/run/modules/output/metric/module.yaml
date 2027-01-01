@@ -31,13 +31,9 @@ module:
       type: list
       required: false
       doc: |
-        Defines a mapping from original field names to alternative names used when reporting metrics.
-        This option accepts a list of strings with an even number of elements, structured as pairs: the first element of each pair is the original field name, and the second is the desired metric field name (e.g., ["originalField1", "metricName1", "originalField2", "metricName2"]).
-        When metrics are generated and reported, any field whose name matches an original field in this mapping is renamed to the corresponding metric field name for the report. Fields not included in the mapping are reported using their original names.
+        Pairs of names: the original field, then the name to publish it under, such as `["originalField1", "metricName1"]`. A field with no pair keeps its own name.
 
-        Each initializer module appends its assigned metric field names to the global `metricFieldNames`.
-
-        Metric outputs can use this values to change the names of aggregated fields names to aligning names with external monitoring systems or simplifying aggregated data views.
+        Each initializer module adds its own pairs. A metric output reads them through its `tagFieldNames` option:
 
         ```yaml
         log10xMetrics:

@@ -25,3 +25,7 @@ The result is the original text:
 ```
 
 Templates that arrive in a stream are loaded as they arrive.
+
+## :material-file-document-outline: Events Sent Whole
+
+An event is sent whole when it is 65,535 characters or longer, or when its template record would reach that length. A whole event stays in an output that filters on `isObject`, and is left out of one that filters on `isEncoded`.

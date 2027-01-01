@@ -59,7 +59,7 @@ unit:
       required: true
       doc: |
         determines the type of input. Possible values:
-        - file: contents of a target file specified by [inputPath](https://doc.log10x.com/run/input/stream/#inputpath). The file is read once and NOT tailed.
+        - file: a file named by [inputPath](https://doc.log10x.com/run/input/stream/#inputpath), read once.
         - stdin: read from the process stdin device.
         - inline: read JSON-escaped event(s) from the value of `inputPath` separated by `\n`.
         - stream: read events from an [InputStream](https://docs.oracle.com/javase/8/docs/api/java/io/InputStream.html) 

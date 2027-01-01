@@ -37,9 +37,9 @@ unit:
         | Setting                          | Allocated Threads                                                                                           |
         |----------------------------------|-------------------------------------------------------------------------------------------------------------|
         | :material-equal: **0**           | Transform events into TenXObjects synchronously using their input stream calling thread                      |
-        | :material-less-than: **1**       | Interpreted as a percentage of the number of available cores (e.g., 0.5 = use up to 50% of available cores) |
-        | :material-equal: **1**           | Allocate a single dedicated to transform events                                                             |
-        | :material-greater-than: **1**    | Interpreted as a fixed number of threads (e.g., 10 = 10 threads)                                            |
+        | :material-less-than: **1**       | A share of the available cores; 0.5 uses half |
+        | :material-equal: **1**           | Use one dedicated thread |
+        | :material-greater-than: **1**    | A fixed number of threads; 10 uses 10 threads |
 
     - names:
       - parallelEventBatchSize

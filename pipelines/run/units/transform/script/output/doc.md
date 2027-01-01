@@ -24,6 +24,6 @@ export class FileOutput extends TenXOutput {
 }
 ```
 
-To load input constructors see [JavaScript configuration](https://doc.log10x.com/config/javascript/).
+To load output constructors see [JavaScript configuration](https://doc.log10x.com/config/javascript/).
 
  

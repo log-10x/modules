@@ -60,9 +60,9 @@ export class FilteredObject extends TenXObject {
 
 Update cyclical [counters](https://doc.log10x.com/api/js/#TenXCounter) and update [dictionaries](https://doc.log10x.com/api/js/#TenXInput).
 
-The example below uses an interval counter can be used to limit the rate of TenXObjects
+The example below uses an interval counter to limit the rate of TenXObjects
 based on their [symbolSequence](#TenXObject+symbolSequence) to a target limit (e.g. 1000) within a
-specific interval (e.g. "1s"). This prevents a "chatty" event from "hogging" the pipeline's bandwidth:
+specific interval (e.g. "1s"). This limits how often one event is kept:
 
 ``` js
 

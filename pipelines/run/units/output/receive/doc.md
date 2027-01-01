@@ -2,11 +2,11 @@
 icon: material/pipe-valve
 ---
 
-Filters noisy telemetry before shipping to output (Splunk, Elastic) using [per-node budget sampling or a declarative field-set mute file](https://doc.log10x.com/run/receive/rate/) to control costs.
+Chooses which events each output writes. To limit each service to a budget, see [service budgets](https://doc.log10x.com/run/receive/rate/).
 
 ### :material-pipe-valve: Output Filters
 
-Filters provides a JavaScript-based mechanism for controlling which TenXObjects to write to output stream(s): 
+Filters are JavaScript expressions that choose the events to write:
 
 - Custom constructors provide a programmatic method for [dropping](https://doc.log10x.com/run/transform/script/object/#filter) instances.
 

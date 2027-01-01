@@ -6,7 +6,7 @@ Every Log10x install includes these modules. The settings for them live in the [
 
 ## Get started
 
-- **With an AI assistant:** the [MCP server](https://doc.log10x.com/apps/mcp/install/) finds the log forwarders in an environment and sets up the apps below.
+- **With an AI assistant:** the [MCP server](https://doc.log10x.com/install/#get-started) scans a Kubernetes cluster and AWS account, then returns an install plan for the Reporter, Receiver or Retriever.
 - **By hand:** [install the engine](https://doc.log10x.com/install/), then follow the setup guide of an app.
 
 To turn a module on, add its config folder to the `include` list of an app's `config.yaml`. This one publishes metrics to Datadog:

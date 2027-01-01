@@ -7,7 +7,7 @@ app:
 
   title: MCP test-drive
 
-  description: stdin/stdout scaffold used by log10x_validate for local pipeline-config test drives
+  description: check a Log10x configuration against sample log lines on the local machine
 
   doc: +include $=TenXEnv.get("docGenerate") ? "apps/mcp/doc.md":""
 

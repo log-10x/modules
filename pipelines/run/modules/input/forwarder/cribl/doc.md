@@ -33,9 +33,9 @@ graph LR
 
 - 📂 **Sources**: a Route sends the events its filter matches to the `to_tenx` Pipeline.
 - 🧪 **`to_tenx`**: the Pipeline turns each event into an OTLP log record, and the OpenTelemetry Destination sends it to Log10x on port 4317.
-- ⚡ **Log10x**: each event becomes a compact event, its values plus the id of its template. Each new template goes out once as a template record.
+- ⚡ **Log10x**: each event becomes its values plus the id of its template. Each new template goes out once as a template record.
 - 📥 **`from_tenx`**: the OpenTelemetry Source takes both back on port 24225, and the Pipeline sets their index and sourcetype.
-- 🔍 **Splunk**: the Splunk HEC Destination sends compact events to the compact index and template records to `tenx_dml`. The Log10x App expands compact events through its `tx` search macro.
+- 🔍 **Splunk**: the Splunk HEC Destination sends compact events to the compact index and template records to `tenx_dml`. The Log10x App's `tx` macro expands them.
 
 ## Setup
 

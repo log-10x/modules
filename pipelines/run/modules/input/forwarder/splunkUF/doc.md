@@ -36,7 +36,9 @@ graph LR
 - The user the forwarder runs as can read the log files and search their folders.
 - The forwarder runs as a user other than root.
 - The forwarder connects to its indexers directly, and logs at the level `INFO`, its default.
-- For each source stanza, or each [rule](#receiver-beside-a-heavy-forwarder) in use on a heavy forwarder, one engine: up to 1 GB of heap, and by default up to 1 GB of disk for waiting events. A stanza can match many files.
+- Each source stanza runs one engine. A stanza can match many files.
+- On a heavy forwarder, each [rule](#receiver-beside-a-heavy-forwarder) in use runs one engine.
+- Each engine takes up to 1 GB of heap and, by default, up to 1 GB of disk for waiting events.
 
 ## Setup
 
@@ -212,7 +214,9 @@ The setup restarts the Universal Forwarder once, and a second time where the for
 
 ## Heavy forwarder
 
-The add-on also runs on a heavy forwarder. Splunk's S3 output sends the chosen events to the add-on on the same host, and the add-on hands the compact events back to Splunk. Each event keeps its time, host, source and index. Restarts and outages are under [Delivery and limits](#limits).
+The add-on also runs on a heavy forwarder. Splunk's S3 output sends the chosen events to the add-on on the same host, and the add-on hands the compact events back to Splunk. Each event keeps its time, host, source and index.
+
+Restarts and outages are under [Delivery and limits](#limits).
 
 Lines in `props.conf` choose the events and name one of the add-on's rules for them:
 
@@ -332,11 +336,12 @@ Log files the add-on reads:
 - **Indexer outage:** events wait on disk. At `buffer_limit` the add-on stops reading, and it goes on when there is room.
 - **`[httpout]`:** the add-on does not see an outage, so events do not wait on its disk.
 - **SOCKS proxy:** the add-on sees no connection, and the events wait on disk.
-- **Read positions and waiting events** are in `$SPLUNK_HOME/var/lib/splunk/modinputs/tenx_pipe`. Keep this folder while the add-on is in use, and remove the add-on after the waiting events are sent.
+- **Read positions and waiting events** are in `$SPLUNK_HOME/var/lib/splunk/modinputs/tenx_pipe`. Keep this folder while the add-on is in use.
+- **Removing the add-on:** do it after the waiting events are sent.
 
 Events a heavy forwarder sends to the add-on:
 
-- **Engine down:** as with Splunk's own S3 output, Splunk keeps the events in its memory, sends them again, and writes many lines a second to `splunkd.log`.
+- **Engine down:** as with Splunk's own S3 output, Splunk keeps the events in its memory and sends them again. Meanwhile it writes many lines a second to `splunkd.log`.
 - **Engine stopped in the middle of a batch:** the whole batch is sent again, so some events can arrive twice.
 - **Restart of Splunk:** the events still in its memory are lost.
 - **Port:** the engine takes events only from the user Splunk runs as. While the engine on a heavy forwarder is down, another user logged in to the same server could take the port.
@@ -349,12 +354,16 @@ Both:
 
 ??? tenx-config "How `path` matches files"
 
-    - Choose files that programs only append to, and that one stanza matches. A file that two stanzas match is indexed twice, and one whose last bytes change in place is read again from its start.
+    - Choose files that programs only append to. A file whose last bytes change in place is read again from its start.
+    - Match each file with one stanza. A file that two stanzas match is indexed twice.
     - Symbolic links that `path` matches are followed. Anyone who can create files there can have any file the forwarder's user can read sent to Splunk.
-    - Match the rotated name too. It is needed for a file renamed within a second or while the forwarder is stopped, and for lines written more than a minute after the renamed file's last write.
+    - Match the rotated name too. It is needed for a file renamed within a second or while the forwarder is stopped.
+    - The rotated name is also needed for lines written more than a minute after the renamed file's last write.
     - Leave compressed files out of `path`. They are not read.
-    - With `start = end`, files that exist at the first start are read from their end, and so are those of a log folder created later. Use `head` to read them whole.
-    - With a pattern in the folder part, such as `/var/log/*/app.log`, that rule applies to `/var/log`. Files in folders that appear later are read from their beginning. So are files that appear in an empty mount point.
+    - With `start = end`, files that exist at the first start are read from their end. So are those of a log folder created later.
+    - Use `start = head` to read them whole.
+    - With a pattern in the folder part, such as `/var/log/*/app.log`, that rule applies to `/var/log`.
+    - Files in folders that appear later are read from their beginning. So are files that appear in an empty mount point.
     - On a network file system, a file can be read again from its start, and text that fills a gap already read is not sent.
     - A line longer than 1 MB arrives as several events, with a message in `splunkd.log`.
     - The name of a source stanza may not begin with `routed_`.

@@ -2,7 +2,9 @@
 icon: simple/fluentbit
 ---
 
-Log10x runs [in-path](https://doc.log10x.com/engine/launcher/sidecar) with a log forwarder and processes the events it collects before they ship to destinations such as Splunk, Elasticsearch and S3. Depending on the forwarder, Log10x runs as a sidecar container, as an embedded image, as an add-on or as a file relay.
+Log10x runs [in-path](https://doc.log10x.com/engine/launcher/sidecar) with a log forwarder and processes the events it collects before they ship to destinations such as Splunk, Elasticsearch and S3.
+
+Depending on the forwarder, Log10x runs as a sidecar container, as an embedded image, as an add-on or as a file relay.
 
 | Runs as | Forwarders |
 |---------|------------|

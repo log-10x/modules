@@ -7,7 +7,7 @@ module:
 
   title: compact receiver
 
-  description: Per-pattern compaction decision via a declarative cap-file. Decides whether each event is emitted via encode() (compact templateHash+vars form, volume reduction where the destination supports it) or as fullText. GitOps-controlled, the MCP writes per-pattern entries via PR, engine hot-reloads the cap-file without restart.
+  description: Chooses which events are stored compact and which keep their full text.
 
   # 'configFolder' specifies a folder containing default configuration files for the settings defined by this unit/module
   configFolder: run/receive/compact
@@ -21,17 +21,12 @@ module:
 
     - names:
       - compactReceiverLookupFile
-      description: path or URL to a per-pattern compact decisions cap-file
+      description: path or URL of the file that lists which events are compacted
       type: string
       required: false
       doc: |
-        points the engine at a cap-file whose entries decide whether each
-        pattern's events are compacted via `encode()` or preserved as
-        `fullText`. Patterns not listed fall back to `compactReceiverDefault`.
-
-        The lookup key is the event fields named by `compactReceiverFieldNames`
-        joined with `_` (the shipped configuration keys on `message_pattern`), matching the same
-        pattern identity the Reporter attributes cost to.
+        A CSV file that decides which events are compacted and which keep their
+        full text. Events it does not list follow `compactReceiverDefault`.
 
         **File format** (CSV; a header row, then one entry per row):
 
@@ -40,22 +35,14 @@ module:
         <key>,<true|false>[:<untilEpochSec>][:<reason>]
         ```
 
-        - The header row names the columns and is never matched as an
-          entry. The engine reads the first column as the key and the
-          second as the value, so the names themselves are not used; the
-          shipped `compact-cap.csv` has the header `pattern_hash,value`.
-        - The key, the event fields named by `compactReceiverFieldNames`
-          joined with `_`. With the shipped configuration this is the
-          pattern's `message_pattern` value. With `compactReceiverFieldNames`
-          set to `[templateHash]`, it is the template hash in double quotes,
-          since a hash can start with `#` or hold a space.
-        - `value`, `true` (compact via `encode()`) or `false` (explicitly
-          preserve `fullText` for this pattern, beating the default).
-        - `untilEpochSec`, optional Unix-epoch (seconds) expiry. Past it the
-          entry becomes a no-op and the pattern falls back to
-          `compactReceiverDefault`.
-        - `reason`, optional free-text for audit. Must not contain commas
-          (would break CSV parsing).
+        - The first row is a header.
+        - `key`: the value of the fields in `compactReceiverFieldNames`,
+          joined with `_`. Write a `templateHash` in double quotes, since it
+          can start with `#` or hold a space.
+        - `value`: `true` compacts, `false` keeps the full text.
+        - `untilEpochSec`: optional expiry in Unix seconds. After it, the
+          entry no longer applies.
+        - `reason`: optional text, with no commas.
 
         **Example**:
 
@@ -65,41 +52,31 @@ module:
         auth_audit_trail,false:1745856000:compliance keep verbose
         ```
 
-        The file is hot-reloaded on in-place writes (the gitops pattern); a
-        Kubernetes `ConfigMap` mount won't reload because the CM swap is a
-        symlink rename, not an in-place write.
+        The file reloads when it changes. On Kubernetes, deliver it with the
+        [`@kubernetes` macro](https://doc.log10x.com/config/k8s/).
 
     - names:
       - compactReceiverLookupRetain
-      description: retention period for the per-pattern cap-file before it is considered stale
+      description: age in milliseconds after which the file is reported as stale
       type: number
       required: false
       doc: |
-        defines the retention period (in milliseconds) for the cap-file
-        (`compactReceiverLookupFile`). If the file's last modified time is
-        older than this period, a warning is logged. The cap entries continue
-        to apply; the staleness check is advisory so operators notice when an
-        automated tooling pipeline has stopped updating the file.
+        A file older than this logs a warning. Its entries continue to apply.
 
         **Validation**: must be greater than 60000ms (1 minute).
       defValue: 300000
 
     - names:
       - compactReceiverFieldNames
-      description: event fields joined to form each event's cap-file lookup key
+      description: event fields that form each event's key in the file
       type: list
       required: false
       doc: |
-        defines the list of TenXObject field names joined with `_` to form
-        each event's lookup key into the cap-file. Matches the rate receiver's
-        `rateReceiverFieldNames`, so a cap-file entry targets the same pattern
-        identity the Reporter attributes cost to.
+        The fields whose values, joined with `_`, form each event's key in
+        `compactReceiverLookupFile`. The shipped configuration uses
+        `message_pattern`, the name the Reporter shows.
 
-        **Default**: `[symbolMessage]`, the message module's default field name.
-        The shipped configuration names the field `message_pattern` and keys on it.
-
-        Multi-dimensional compaction (e.g., compact a pattern only for a
-        specific tenant):
+        For example, to include the tenant in the key:
 
         ```yaml
         compactReceiverFieldNames:
@@ -112,19 +89,10 @@ module:
 
     - names:
       - compactReceiverDefault
-      description: fallback compaction decision when no cap-file entry applies
+      description: whether events the file does not list are compacted
       type: boolean
       required: false
       doc: |
-        controls the fallback decision when no cap-file is loaded, no entry
-        matches an event's pattern, or a matching entry has expired.
-
-        - `false` (default), preserve `fullText`. Cap-file entries opt
-          specific patterns INTO compaction.
-        - `true`, compact via `encode()`. Cap-file entries opt specific
-          patterns OUT (e.g., audit/compliance patterns that must stay
-          verbose).
-
-        Flipping this value is a policy-level decision (affects every event),
-        not a cap-file edit. Changing it requires a pod rollout. The cap-file
-        handles per-pattern overrides without restart.
+        Decides for events that `compactReceiverLookupFile` does not list, and
+        for entries that have expired: `true` compacts them, `false` keeps
+        their full text. A change takes effect when the engine restarts.

@@ -143,14 +143,7 @@ The package has both license texts: `LICENSE` for the add-on's files (MIT) and
 >
 > FortiGate events are sent at full size.
 >
-> **Delivery and limits**
->
-> - **Universal Forwarder.** After a restart some lines can arrive twice. After a hard kill on a slow link some can be lost.
-> - **Heavy forwarder.** A restart of Splunk loses the events still in its memory, and some events can arrive twice.
-> - **Fields added on a heavy forwarder.** Fields that other rules there add at index time, with `WRITE_META`, are not on the compact events.
-> - **Index-time rules.** On a Universal Forwarder, masks and filters written for the original sourcetype do not apply to the shorter events.
->
-> The docs page gives each case under [Heavy forwarder](https://doc.log10x.com/run/input/forwarder/splunkUF/#heavy-forwarder) and [Restarts and outages](https://doc.log10x.com/run/input/forwarder/splunkUF/#restarts-and-outages), and all [limits](https://doc.log10x.com/run/input/forwarder/splunkUF/#limits).
+> Delivery on restarts and outages, and the limits of each setup: https://doc.log10x.com/run/input/forwarder/splunkUF/#delivery-and-limits
 >
 > **Removing the add-on**
 >
@@ -163,7 +156,7 @@ The package has both license texts: `LICENSE` for the add-on's files (MIT) and
 >
 > The add-on is free on up to 10 nodes with no license token. Prices above that: https://www.log10x.com/pricing
 >
-> Full setup, settings and limits: https://doc.log10x.com/run/input/forwarder/splunkUF/
+> Full setup and settings: https://doc.log10x.com/run/input/forwarder/splunkUF/
 
 **Installation**
 

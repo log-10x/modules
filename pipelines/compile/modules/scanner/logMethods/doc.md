@@ -7,10 +7,10 @@ Defines function names that mark string constants as having a [log](https://doc.
 When parsing these invocations:
 ``` cpp
 logger.error("could not connect to {}", host);
-cerr << "could not connect to" << host << << std::endl;
+cerr << "could not connect to" << host << std::endl;
 ```
 
-The string constants receive a 'log' context. So does every literal in a method that logs, throws or raises (in Java source, Python and Scala, only those preceding the logging or throwing statement), and any literal carrying a format placeholder. A literal in a method that does neither keeps a 'const' context:
+These strings are marked as `log`. So are other strings in a method that logs or throws, and strings with a format placeholder. All other strings are marked as `const`:
 ``` js
 foo("could not connect to " + host);
 ```

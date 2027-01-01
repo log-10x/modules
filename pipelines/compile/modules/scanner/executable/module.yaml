@@ -70,7 +70,7 @@ module:
       required: false
       category: selector
       doc: |
-        define a process name to launch to obtain information about the input file.
+        Process whose output decides whether this scanner applies.
         In some OSs (e.g., Linux/Unix), executable files do not necessarily have a known extension.
         For this, an OS utility such as NIX [file](https://man7.org/linux/man-pages/man1/file.1.html) can obtain information on the actual file contents.
         
@@ -84,7 +84,7 @@ module:
       category: selector
       doc: |
         defines the working directory when running [execSelectorProcess](https://doc.log10x.com/compile/scanner/executable/#execselectorprocess).
-        If omitted, will use the the working directory.
+        If omitted, uses the working directory.
       
     - names:
       - execSelectorArgs
@@ -187,8 +187,8 @@ module:
 
         ``` yaml
         execSymbolFilters:
-          -  ^AWAV     
-        ````
+          -  ^AWAV
+        ```
 
     - names:
       - execSymbolSetSelectors
@@ -197,10 +197,10 @@ module:
       category: parse
       required: false
       doc: |
-        defines regex patterns must ALL matc to treat an input value as a line (e.g., 'error connecting to {}'), 
-        or as a series of independent tokens (e.g., 'error', 'connecting', 'to') to reduce the cardinality and size of the output symbol file. 
+        Regex patterns that select values to split into separate tokens (e.g., 'error', 'connecting', 'to')
+        instead of keeping them as one line (e.g., 'error connecting to {}'). Splitting reduces the size of the output symbol file.
 
-        For example, when processing files that contain values GO compile symbols such as: 
+        For example, when processing files that contain Go compile symbols such as: 
 
         ```
         github.com/open-telemetry/opentelemetry-collector-contrib/exporter/fileexporter.group[go.shape.struct

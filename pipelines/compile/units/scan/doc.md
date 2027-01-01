@@ -2,8 +2,7 @@
 icon: material/code-tags
 ---
 
-Scan input source code/binary files to produces symbol files from a variety of programming languages, text and binary formats
-using configurable scanner [modules](https://doc.log10x.com/engine/module/).
+Scans source, binary and text files with configurable scanner [modules](https://doc.log10x.com/engine/module/) and writes a symbol file for each.
 
 Scanner modules parse the contents of a target input file to generate an 
 [AST](https://en.wikipedia.org/wiki/Abstract_syntax_tree) from which to
@@ -40,6 +39,6 @@ The respective output symbol unit output file is:
 
 ### :material-card-multiple-outline: Parallel Processing
 
-The compile pipeline supports running multiple instances of the [compiler app](https://doc.log10x.com/apps/compiler/) in parallel by using shared file locks to safely reuse existing symbol unit files residing in the [output path](#outputsymbolfolder). The underlying storage system must support [advisory locks](https://www.baeldung.com/linux/file-locking#1-advisory-locking) for parallel execution to be enabled.
+Several [compilers](https://doc.log10x.com/apps/compiler/) can run in parallel on one [output folder](#outputsymbolfolder). The storage must support [advisory locks](https://www.baeldung.com/linux/file-locking#1-advisory-locking).
 
-A separate scheduled task periodically can link symbol unit files into a single [symbol library](https://doc.log10x.com/compile/link/#symbol-library) artifact used by edge/cloud apps at runtime.
+A separate scheduled task can link the symbol files into a single [symbol library](https://doc.log10x.com/compile/link/#symbol-library) artifact used by edge/cloud apps at runtime.

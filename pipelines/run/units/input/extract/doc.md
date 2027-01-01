@@ -68,7 +68,7 @@ Only the first matching value per field is captured.
 
 ### :material-filter-outline: Filter
 
-Filter actions allow for filtering an entire event or redacting some of its values. These actions serve a dual purpose of providing a fast mechanism for filtering out unnecessary events to save on the CPU resources as well as redacting sensitive information (i.e., HIPAA, PII).
+Filter actions drop an event, or redact values in it, before parsing.
 
 #### **`Drop`**
 
@@ -94,7 +94,7 @@ Advanced actions allow more granular control over how events are captured:
 
 #### **`No Transform`** 
 
-Select events without transforming them into typed [TenXObjects](https://doc.log10x.com/api/js/#TenXObject). This action enables writing raw events that do not require any structure to output. Only one `noTransform` action is allowed.
+Passes events through as raw text. An extractor takes one `noTransform` action.
 
 #### **`Outer Text`**
 

@@ -2,11 +2,8 @@
 icon: material/cloud-arrow-right-outline
 ---
 
-Object storage inputs provide a method for [querying](https://doc.log10x.com/run/input/objectStorage/query/) events in an [Object Storage](https://en.wikipedia.org/wiki/Object_storage) (e.g., AWS S3, Azure blobs) directly, without requiring data to be copied to a log analyzer.
+Indexes log files in object storage, such as AWS S3 or Azure Blob Storage, and [searches](https://doc.log10x.com/run/input/objectStorage/query/) them in place.
 
-
-The object storage [module](https://doc.log10x.com/engine/module/) comprises of index output, query input and storage access sub-modules. These components execute jointly to index, query and stream event data with speed at any scale.
- 
 
 ### :material-target: Index
 
@@ -34,9 +31,7 @@ graph LR
 
 </div>
 
-[Index](https://doc.log10x.com/run/input/objectStorage/index) outputs execute when S3 event notifications are sent directly to [SQS queues](https://doc.log10x.com/apps/retriever/#sqs-based-architecture), triggering index workers to fetch and transform log/trace events enclosed within new blobs into typed TenXObjects.
-
-A dedicated output stream utilizes the TenXObjects to generate lightweight [TenXTemplate Filters](https://doc.log10x.com/run/input/objectStorage/index/#tenxtemplate-filters) to enable fast querying of the blob's enclosed event in-place, without first requiring its contents to be duplicated to a log analyzer.
+Each uploaded file is [indexed](https://doc.log10x.com/run/input/objectStorage/index) once. S3 announces the upload through an [SQS queue](https://doc.log10x.com/apps/retriever/#sqs-based-architecture), and an index worker reads the file.
 
 ### :octicons-filter-24: Query
 
@@ -64,15 +59,8 @@ graph LR
 
 </div>
 
-[Queries](https://doc.log10x.com/run/input/objectStorage/query/) can execute [periodically](https://doc.log10x.com/engine/launcher/job) or in response to ad-hoc [REST API](https://doc.log10x.com/api/launch/#quarkus) requests to stream selected TenXObjects from a storage container (e.g., S3 bucket) to log analyzers and time-series DBs.
-
-Queries utilizes storage-filters to pinpoint blob byte-ranges that match specified criteria to transform into TenXObjects for further filtering, aggregation and output. 
+A [query](https://doc.log10x.com/run/input/objectStorage/query/) reads only the parts of each file that can match. Queries run on a [schedule](https://doc.log10x.com/engine/launcher/job) or through the [REST API](https://doc.log10x.com/api/launch/#quarkus), and send the events to log analyzers and metric stores.
 
 ### :material-cloud-cog-outline: Storage Access
 
-Access to an object storage (e.g., AWS S3, Azure Blobs, Google, IBM Cloud Storage) is defined
-by implementing of the [ObjectStorageIndexAccessor](https://github.com/log-10x/pipeline-extensions/blob/main/cloud-extensions/src/main/java/com/log10x/ext/cloud/index/interfaces/ObjectStorageIndexAccessor.java) interface. 
-
-This interface is designed to have minimal requirements for put, store and list operations to support virtually any on-premises/hosted key-value object storage.
-
-For an example implementation, see [AWSIndexAccess](https://github.com/log-10x/pipeline-extensions/blob/main/cloud-extensions/src/main/java/com/log10x/ext/cloud/index/access/AWSIndexAccess.java).
+To add another object storage, implement the [ObjectStorageIndexAccessor](https://github.com/log-10x/pipeline-extensions/blob/main/cloud-extensions/src/main/java/com/log10x/ext/cloud/index/interfaces/ObjectStorageIndexAccessor.java) interface, as [AWSIndexAccess](https://github.com/log-10x/pipeline-extensions/blob/main/cloud-extensions/src/main/java/com/log10x/ext/cloud/index/access/AWSIndexAccess.java) does.

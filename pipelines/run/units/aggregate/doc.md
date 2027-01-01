@@ -2,14 +2,14 @@
 icon: material/sigma
 ---
 
-Groups [TenXObjects](https://doc.log10x.com/api/js/#TenXObject) by specified field values and generates [TenXSummary](https://doc.log10x.com/api/js/#TenXSummary) instances for [metric outputs](https://doc.log10x.com/run/output/metric) (Prometheus, Datadog, CloudWatch).
+Counts events in groups, by the values of the fields listed, and publishes the totals to [metric outputs](https://doc.log10x.com/run/output/metric) (Prometheus, Datadog, CloudWatch).
 
 ### :material-table: How It Works
 
-Each configured aggregator maintains an in-memory table where each row correlates to a unique combination of field values extracted from input TenXObjects. 
+Each aggregator keeps a table in memory, with one row for each combination of field values.
 
-When the number of TenXObjects _upserted_ into the table exceeds a target threshold (e.g., 1000) or a specified interval (e.g., 2s) elapses, the aggregator creates a [TenXSummary](https://doc.log10x.com/api/js/#TenXSummary) instance for each of the table's rows and flushes it to [output](https://doc.log10x.com/run/output/). 
-Once summaries are flushes, in-memory table is cleared for the next set of TenXObjects to aggregate, and so on.
+When the table passes an [event count](#aggregatorflushthreshold), such as 1000, or an [interval](#aggregatorflushinterval), such as 2 seconds, each row is written to the [outputs](https://doc.log10x.com/run/output/) as a [TenXSummary](https://doc.log10x.com/api/js/#TenXSummary).
+Once summaries are flushed, the table is cleared for the next set of events.
 
 ###  :material-cog-transfer-outline: Workflow
 
@@ -87,23 +87,9 @@ function enlargeAggregateDiagram(button) {
 }
 </script>
 
-📥 **Receive TenXObjects**: Receives [TenXObjects](https://doc.log10x.com/api/js/#TenXObject) from the processing pipeline
-
-🔍 **Extract Field Values**: Extracts configured [field values](https://doc.log10x.com/run/aggregate/#aggregatorfields) from each TenXObject for grouping
-
-🗃️ **Group in Table**: Maintains [in-memory table](https://doc.log10x.com/run/aggregate/#aggregatormaxcardinality) where rows correspond to unique field value combinations
-
-⏰ **Check Triggers**: Monitors [flush threshold](https://doc.log10x.com/run/aggregate/#aggregatorflushthreshold) and [flush interval](https://doc.log10x.com/run/aggregate/#aggregatorflushinterval) conditions
-
-📊 **Generate Summaries**: Creates [TenXSummary](https://doc.log10x.com/api/js/#TenXSummary) instances from each table row when triggered
-
-📤 **Flush to Output**: Sends TenXSummaries to configured [outputs](https://doc.log10x.com/run/output/) for metric publishing
-
-🧹 **Clear Table**: Resets in-memory table to begin next aggregation cycle
-
 ### :material-group: Grouped Instances
 
-Aggregators operate on [grouped instances](https://doc.log10x.com/run/transform/group/) (e.g., stack traces) as a single logical unit allowing them to be reported collectively vs. aggregating each element. b (e.g., tallying stack traces jointly vs. generating a metric for each separate line) .
+A [stack trace](https://doc.log10x.com/run/transform/group/) counts as one event.
 
 ### :material-sigma: Summary Fields
 

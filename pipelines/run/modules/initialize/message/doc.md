@@ -2,13 +2,19 @@
 icon: material/origin
 ---
 
-Adds a name to every event, made of the known words of the log statement that most likely wrote it, such as `Receive_ListRecommendations_for_product_ids`. Events from one statement share that name whatever IDs or timestamps they carry, unless a value that is itself a known word splits them. The [Reporter](https://doc.log10x.com/apps/reporter/) reports cost by this name, the [Receiver](https://doc.log10x.com/apps/receiver/) samples or mutes by it, and [metric outputs](https://doc.log10x.com/run/output/metric/) publish counts per name.
+Gives every event a readable name, such as `Receive_ListRecommendations_for_product_ids`. Events from one log statement share it. The [Reporter](https://doc.log10x.com/apps/reporter/) reports cost by this name, and the [Receiver](https://doc.log10x.com/apps/receiver/) sets budgets by it.
+
+For example, this line:
+
+```
+2025-04-17 14:32:40,287 INFO [main] [recommendation_server.py:47] - Receive ListRecommendations for product ids:['L9ECAV7KIM', '0PUK6V6EV0']
+```
+
+gets the name `Receive_ListRecommendations_for_product_ids`, whatever the product ids are.
 
 <a id="pattern-identity-pattern-vs-template"></a>
 
 ## :material-tag-outline: Fields
-
-The module writes these fields on each event:
 
 | Field | Example | Option |
 |---|---|---|
@@ -17,69 +23,34 @@ The module writes these fields on each event:
 | Origin | `recommendation_server.py:ListRecommendations` | [`symbolOriginField`](#symboloriginfield), off by default |
 | Skeleton | The message with `~` for each word of the name and `$` for each value | [`symbolSkeletonField`](#symbolskeletonfield), off by default |
 
-A template is the exact shape of one line format, which [compact](https://doc.log10x.com/run/transform/#compact) uses to store events. One log statement can produce several templates. Templates of one statement that differ only in values outside the library, such as timestamps and numbers, share one name; a value made of library words is read as part of the name, as the browser names are in the Web example below.
+One log statement can produce several [templates](https://doc.log10x.com/run/template/). They share one name.
 
-In the engine's metrics, `tenx_hash` is the pattern hash. On a Splunk compact event, the field of that name holds the template hash.
+<a id="message-extraction"></a>
 
-## :material-target: Message Extraction
+## :material-target: What goes into a name
 
-The module names each event in five steps, run in this order:
+- **In:** the words of the message that the [symbol library](https://doc.log10x.com/compile/link/#symbol-library) knows from source code, in order, and a logger name printed before it.
+- **Out:** numbers, IDs, timestamps, repeated words, and prefixes such as request IDs, thread names and node names.
+- **Length:** up to [`symbolMaxLen`](#symbolmaxlen) characters, 120 by default.
+- **No known word:** the name is `template_` plus a hash of the line's shape.
 
-??? tenx-extractors "1. Pick the text"
+The message is the field named by `inputField`, such as `log`. For a stack trace, it is the exception line.
 
-    The module reads the field named by `inputField`, such as `log`, so envelope keys such as `stream` and `kubernetes` stay out of the name. With several fields listed, it reads the first one the event has.
+:material-github: See the [JavaScript implementation](https://github.com/log-10x/modules/blob/main/pipelines/run/modules/initialize/message/message-template.js) of this module on GitHub.
 
-    For a multi-line event, it reads the first line that holds a message. In a stack trace that is the exception line. The .NET console logger writes `info: cart.cartstore.ValkeyCartStore[0]` and then `GetCartAsync called with userId=8d3b2c1a` as two records, and the second one names the event.
+<a id="when-names-change"></a>
 
-??? tenx-symbolinitializer "2. Find the source"
+## :material-swap-horizontal: Stable names
 
-    Each phrase the [symbol library](https://doc.log10x.com/compile/link/#symbol-library) knows points to the places in code that can print it. The module picks the place that best explains the line, comparing in this order:
+A name stays the same across IDs, timestamps, nodes, restarts and pod renames. It changes when:
 
-    1. Words from the message itself. A phrase matched only inside a JSON value or brackets ranks lower, so a long error string carried in an attribute does not outweigh the short message it belongs to.
-    2. The length of the longest phrase that place prints.
-    3. How many distinct words of the line that place explains, and their total length.
-
-    Any remaining tie resolves the same way on every run and every node.
-
-??? tenx-safety "3. Check the evidence"
-
-    The source is accepted when at least two words of the message match it; otherwise the event is named by step 5 and gets no origin. A path such as `/var/lib/app` counts as one word, and parts of IDs do not count. With [`symbolContexts`](#symbolcontexts) set to `any`, one word is enough.
-
-??? tenx-text "4. Build the name"
-
-    The name is the matched words in the order they appear, joined with `_`, up to [`symbolMaxLen`](#symbolmaxlen) characters (120 by default).
-
-    - The name stops at a timestamp, a bracket or the end of the line, so request IDs, thread names and node IDs printed before the message stay out.
-    - A logger or class name printed between the timestamp and the message stays in, as in `oteldemo_AdService_Targeted_ad_request_received_for`.
-    - When the message quotes an exception after `:`, at most half the length goes to the quoted text, so two statements quoting the same exception keep different names.
-    - Numbers, IDs, timestamps, repeated words and any word outside the symbol library never enter the name. A value that is itself a known word can, as the browser names do in the Web example below.
-
-    A known word that is part of a value is skipped, so lines from `opensearch-0` and `opensearch-1` share one name:
-
-    - a word joined by `-`, `_`, `.` or `$` to a number or another value, as in `req-b3e2` or `subdir2`;
-    - a word inside a `host:port` such as `www.evernote.com:443`, or inside a path that has a value in it;
-    - an upper-case code that mixes letters and digits, such as `L9ECAV7KIM`.
-
-??? tenx-default "5. Fall back"
-
-    - **One word found:** the name is the line's known words from the start of the message. Bracketed prefixes, `msg=`-style keys and [reserved](https://doc.log10x.com/run/transform/symbol/#symbolsequencereserved) words are skipped. A logger name such as `org.apache.kafka.log.LocalLog` is kept, since it often tells two statements apart.
-    - **No known word:** the name is `template_` plus a hash of the line's shape, its fixed words and punctuation with the values removed. The name holds while the shape holds. A stack frame or other line listed in [`messageNegators`](#messagenegators) that arrives as its own event is named the same way.
-
-The brackets, `key=value` separators, message keys and reserved words these steps use are options of the [Symbol](https://doc.log10x.com/run/transform/symbol/#symbolpreambleenclosures) unit, set in its config file.
-
-:material-github: See the [JavaScript implementation](https://github.com/log-10x/modules/blob/main/pipelines/run/modules/initialize/message/message-template.js) of this module on Github.
-
-## :material-swap-horizontal: When Names Change
-
-A name stays the same across IDs, timestamps, nodes, restarts, pod renames and the order events arrive in. The same engine version, symbol library and configuration always give the same name. A name changes when:
-
-- the statement's text changes in code;
-- the symbol library is recompiled and a word on the line changes between value and known word;
+- the log statement's text changes;
+- the symbol library is recompiled and a word on the line becomes known or unknown;
 - an engine upgrade changes the naming rules.
 
-Every release that changes the naming rules or the default symbol library says so in its release notes; across releases that change neither, names stay the same (no pattern renamed from 1.1.140 to 1.1.142 on two public captures, [benchmarks/naming-stability](https://github.com/log-10x/benchmarks/tree/main/naming-stability)).
+A release that changes the naming rules or the default symbol library says so in its release notes.
 
-## :material-file-document-outline: Examples
+## :material-file-document-outline: More examples
 
 === ":simple-opentelemetry: OTel Demo"
 

@@ -32,7 +32,9 @@ module:
       doc: |
         Defines the name of the [extractor](https://doc.log10x.com/run/input/extract/) to use for k8s context extraction.
 
-        `fluentK8s` reads `kubernetes.container_name`, `kubernetes.namespace_name`, `kubernetes.pod_name` and `kubernetes.labels`, the map Fluent Bit and Fluentd write. `filebeatK8s` reads the map Filebeat's `add_kubernetes_metadata` writes. `otelK8s` reads the OpenTelemetry `k8s.*` resource attributes, and a Fluent Bit shaped `kubernetes` attribute first where a record has one. The OpenTelemetry Collector input uses `otelK8s` whenever this option is set.
+        `fluentK8s` reads `kubernetes.container_name`, `kubernetes.namespace_name`, `kubernetes.pod_name` and `kubernetes.labels`, the map Fluent Bit and Fluentd write. `filebeatK8s` reads the map Filebeat's `add_kubernetes_metadata` writes.
+
+        `otelK8s` reads the `k8s.container.name`, `k8s.pod.name` and `k8s.namespace.name` resource attributes, and a `kubernetes` attribute first where a record has one. The OpenTelemetry Collector input uses it whenever this option is set.
 
         To learn more see [k8s extractors](https://github.com/log-10x/modules/blob/main/pipelines/run/modules/initialize/k8s/settings.yaml)
       defValue: fluentK8s
@@ -70,7 +72,9 @@ module:
       type: string
       required: false
       doc: |
-        specify the pod [label](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/) key whose value names the team that owns an event's container, for example `team` or `app.kubernetes.io/part-of`. The value is assigned to the field `k8sTeamField` names and joins the metric labels. A container name that runs in one team's pods adds no series; a name shared by several teams' pods, such as a common init container, adds one per team. Empty reads no label.
+        specify the pod [label](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/) key whose value names the team that owns an event's container, for example `team` or `app.kubernetes.io/part-of`. Empty reads no label.
+
+        The value goes to the field `k8sTeamField` names and joins the metric labels. With the OpenTelemetry Collector, it comes from `k8s.pod.labels.<label>`. A container name that several teams share adds one series per team.
       defValue: ""
 
     - names:

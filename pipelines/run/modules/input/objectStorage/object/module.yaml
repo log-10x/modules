@@ -51,25 +51,7 @@ module:
       defValue: false
       category: general
       doc: |
-        Controls whether a second output alongside the byte-count marker writer
-        buffers matched TenXObject events to a local temp file as JSONL and
-        uploads them to object storage on close.
-
-        Defaults to `false` so the extra JSONL upload only runs when a caller
-        explicitly opts in. When set to `true`, query results are written
-        under a slice-keyed prefix
-        `{indexObjectPath(queryResults)}/{queryId}/{sliceFrom}_{sliceTo}/*.jsonl`
-        so out-of-band consumers (e.g. the Log10x MCP server) can retrieve
-        partial progress by polling per-slice subdirectories. The fields
-        serialized per event default to `timestamp` + `text` plus every name
-        registered in the global `enrichmentFields` option.
-
-        The MCP server opts in by sending `writeResults=true` on its query
-        request; the coordinator forwards the flag to stream workers as a
-        `queryObjectWriteResults=true` bootstrap arg on the stream pipeline
-        launch. Deployments that rely solely on the byte-count marker
-        backstop used by the query coordinator leave this off and pay no
-        results-writer overhead.
+        Saves matched events to object storage. Set from `queryWriteResults`.
 
     - names:
         - queryObjectWriteSummaries
@@ -79,17 +61,7 @@ module:
       defValue: false
       category: general
       doc: |
-        Controls whether a second results-style output buffers TenXSummary
-        records (produced by the optional `run/aggregate/stream` aggregator)
-        to a local temp file as JSONL and uploads them to object storage on
-        close.
-
-        Defaults to `false`. When set to `true`, summaries are written under
-        `{indexObjectPath(querySummaries)}/{queryId}/{sliceFrom}_{sliceTo}/*.jsonl`
-        so consumers can fetch a low-volume per-slice rollup (count,
-        bytesum, grouping fields) for noisy patterns instead of pulling raw
-        events. Independent of `queryObjectWriteResults`; either can be on
-        in isolation or both together.
+        Saves the totals of each pattern to object storage. Set from `queryWriteSummaries`.
 
     - names:
         - queryObjectSliceFrom
@@ -99,11 +71,7 @@ module:
       defValue: 0
       category: general
       doc: |
-        Set by the query coordinator to the lower bound of the timeslice
-        being processed by this stream worker. Always populated regardless
-        of `queryObjectFrom`/`queryObjectTo` (which may be zero when the
-        byte range fully contains the slice and per-event timestamp filtering
-        is unnecessary). Used by writers to key slice-grouped S3 outputs.
+        The start of this worker's part of the time range.
 
     - names:
         - queryObjectSliceTo
@@ -113,8 +81,7 @@ module:
       defValue: 0
       category: general
       doc: |
-        Set by the query coordinator to the upper bound of the timeslice
-        being processed by this stream worker. See `queryObjectSliceFrom`.
+        The end of this worker's part of the time range.
 
     - names:
         - queryObjectUntimestamped
@@ -124,15 +91,7 @@ module:
       defValue: true
       category: general
       doc: |
-        Set by the query coordinator. A request clipped to a time window
-        (`queryObjectFrom`/`queryObjectTo`) cannot place an event that carries
-        no timestamp, so it admits every such event or none. A byte range
-        that straddles a slice boundary is fetched by every slice it touches;
-        the coordinator sets this to `true` on exactly one of those requests
-        (the slice holding the range's start, or the first slice of the query
-        when the range begins before the query window) and to `false` on the
-        rest, so each untimestamped event is returned once. Requests that are
-        not clipped always carry `true`.
+        Whether this worker returns events that carry no timestamp.
 
   # ----------------------------- Container Options ---------------------------
 
@@ -176,15 +135,12 @@ module:
 
     - names:
         - queryObjectResultTarget
-      description: Tier-1 result-sink redirect prefix forwarded by the coordinator
+      description: folder for query results
       type: string
       required: false
       category: container
       doc: |
-        Bare-token prefix under which this stream worker writes query OUTPUT
-        (`qr/`, `qrs/`, `q/` markers) inside the index container. Forwarded by
-        the query coordinator from `queryResultTarget`. Blank/absent falls back
-        to `queryObjectTarget`, byte-identical to legacy behavior.
+        Folder for query results. Set from `queryResultTarget`.
 
     - names:
         - queryObjectTargetObject

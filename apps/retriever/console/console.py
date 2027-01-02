@@ -222,8 +222,8 @@ def submit_query_rest(endpoint_url, query_request):
     import urllib.error
     try:
         url = endpoint_url.rstrip('/')
-        if not url.endswith('/retriever/query'):
-            url += '/retriever/query'
+        if not url.endswith('/streamer/query'):
+            url += '/streamer/query'
         data = json.dumps(query_request).encode('utf-8')
         req = urllib.request.Request(url, data=data, headers={'Content-Type': 'application/json'})
         with urllib.request.urlopen(req, timeout=30) as resp:

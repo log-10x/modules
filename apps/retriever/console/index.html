@@ -906,7 +906,7 @@ input[type="text"]::placeholder, textarea::placeholder { color: var(--text-terti
           <button data-method="monitor" onclick="setSubmitMethod('monitor')">Monitor</button>
         </div>
         <input type="text" id="queue-url" placeholder="https://sqs.us-east-1.amazonaws.com/123456789/retriever-query-queue" style="flex:1">
-        <input type="text" id="endpoint-url" placeholder="http://localhost:8080 (posts to /retriever/query)" style="flex:1;display:none">
+        <input type="text" id="endpoint-url" placeholder="http://localhost:8080 (posts to /streamer/query)" style="flex:1;display:none">
         <input type="text" id="monitor-query-id" placeholder="Paste query ID to monitor" style="flex:1;display:none">
       </div>
     </div>
@@ -1840,7 +1840,7 @@ scheduledQueries:
 # Apply with: terraform apply
 # Or upgrade Helm directly: helm upgrade tenx-retriever ...`;
   } else if (tab === 'curl') {
-    const url = (p.endpointUrl || 'http://localhost:8080').replace(/\/+$/, '') + '/retriever/query';
+    const url = (p.endpointUrl || 'http://localhost:8080').replace(/\/+$/, '') + '/streamer/query';
     el.textContent =
 `# Submit query via REST endpoint
 # Requires: kubectl port-forward svc/YOUR-RETRIEVER-SVC 8080:80
